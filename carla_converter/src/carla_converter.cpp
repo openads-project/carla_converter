@@ -13,6 +13,22 @@ const std::string kCarlaTrafficLightsInfoTopic = "/carla/traffic_lights/info";
 const std::string kCarlaTrafficLightsStatusTopic = "/carla/traffic_lights/status";
 const std::string kCarlaWorldInfoTopic = "/carla/world_info";
 
+/**
+ * @brief Rotates a vector from the map frame into the frame of an actor with the given orientation,
+ *        as the CARLA ROS bridge does for the odometry twist
+ *
+ * @param vector vector in the map frame
+ * @param orientation orientation of the actor in the map frame
+ * @return vector in the actor frame
+ */
+gm::Vector3 rotateIntoActorFrame(const gm::Vector3& vector, const gm::Quaternion& orientation) {
+  tf2::Quaternion quat_tf;
+  tf2::fromMsg(orientation, quat_tf);
+  tf2::Vector3 vector_tf;
+  tf2::fromMsg(vector, vector_tf);
+  return tf2::toMsg(tf2::quatRotate(quat_tf.inverse(), vector_tf));
+}
+
 }  // namespace
 
 CarlaConverter::CarlaConverter() : Node("carla_converter") {
@@ -744,8 +760,12 @@ void CarlaConverter::objectsCallback(const dom::ObjectArray::ConstSharedPtr msg)
       if (!msg->objects[i].object_classified) continue;
       if (msg->objects[i].id != ego_id_map_[actor_name]) continue;
 
-      publishEgoDataAndCam(actor_name, msg->objects[i].header, msg->objects[i].pose, msg->objects[i].twist.linear,
-                           msg->objects[i].twist.angular.z, msg->objects[i].accel.linear);
+      // unlike odometry, /carla/objects carries the linear twist and accel in the map frame, so rotate them into
+      // the actor frame expected for the longitudinal and lateral components
+      const gm::Quaternion& orientation = msg->objects[i].pose.orientation;
+      publishEgoDataAndCam(actor_name, msg->objects[i].header, msg->objects[i].pose,
+                           rotateIntoActorFrame(msg->objects[i].twist.linear, orientation), msg->objects[i].twist.angular.z,
+                           rotateIntoActorFrame(msg->objects[i].accel.linear, orientation));
       break;
     }
   }
