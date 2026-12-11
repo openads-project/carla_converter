@@ -389,18 +389,20 @@ void CarlaConverter::actorListCallback(const cm::CarlaActorList::ConstSharedPtr 
            cam_actors_.count(role_name) > 0;
   };
 
-  // possible ITS stations by role name: top-level actors except sensors, e.g. vehicles and roadside units
-  // (sensor names like "objects" often appear in topic names). Shared role names like "autopilot" are dropped
+  // possible ITS stations: top-level actors except sensors, e.g. vehicles and roadside units
+  // (sensor names like "objects" often appear in topic names). Shared role names like "autopilot" are not looked up
   std::map<std::string, cm::CarlaActorInfo::_id_type> station_actor_ids;
+  std::map<cm::CarlaActorInfo::_id_type, std::string> station_actor_types;
   std::set<std::string> shared_role_names;
   for (const auto& actor : msg->actors) {
-    if (actor.parent_id != 0 || actor.type.rfind("sensor.", 0) == 0 || actor.rolename.empty() || actor.rolename == "None") {
-      continue;
-    }
+    if (actor.parent_id != 0 || actor.type.rfind("sensor.", 0) == 0) continue;
+    station_actor_types[actor.id] = actor.type;
+    if (actor.rolename.empty() || actor.rolename == "None") continue;
     if (!station_actor_ids.emplace(actor.rolename, actor.id).second) shared_role_names.insert(actor.rolename);
   }
   for (const std::string& role_name : shared_role_names) station_actor_ids.erase(role_name);
   station_actor_ids_ = std::move(station_actor_ids);
+  station_actor_types_ = std::move(station_actor_types);
 
   // update the ids of configured actors, e.g. roadside units (no vehicle_info) or respawned actors
   for (const auto& [role_name, actor_id] : station_actor_ids_) {
@@ -1070,15 +1072,21 @@ etsi_cam::CAM CarlaConverter::convertEgoDataCam(const pi::EgoData msg) {
   return msg_cam;
 }
 
-etsi_cpm::CollectivePerceptionMessage CarlaConverter::convertObjectListCpm(const pi::ObjectList& msg,
-                                                                           uint32_t station_id,
-                                                                           uint8_t station_type) {
+etsi_cpm::CollectivePerceptionMessage CarlaConverter::convertObjectListCpm(const pi::ObjectList& msg, uint32_t station_id) {
   etsi_cpm::CollectivePerceptionMessage msg_cpm;
   int zone = 0;
   bool is_northp = true;
   if (!resolveUtmZone(msg.header.frame_id, msg.header.stamp, zone, is_northp)) {
     throw std::runtime_error("Transformation to global utm frame not found.");
   }
+
+  // vehicle container for vehicles and stations missing from the actor list, RSU container for other actors
+  const auto station_actor_type = station_actor_types_.find(station_id);
+  const bool is_vehicle =
+      station_actor_type == station_actor_types_.end() || station_actor_type->second.rfind("vehicle.", 0) == 0;
+  const uint8_t station_type = is_vehicle ? etsi_cpm::WrappedCpmContainer::CHOICE_CONTAINER_DATA_ORIGINATING_VEHICLE_CONTAINER
+                                          : etsi_cpm::WrappedCpmContainer::CHOICE_CONTAINER_DATA_ORIGINATING_RSU_CONTAINER;
+
   // an empty reference_pose_frame_id reports the origin of the ObjectList frame as the CPM reference position
   openads_etsi_its_conversion::objectlist2cpm(msg, msg_cpm, *tf2_buffer_, station_type, station_id, "", zone, is_northp);
 

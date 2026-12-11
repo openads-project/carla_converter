@@ -296,16 +296,14 @@ class CarlaConverter : public rclcpp::Node {
   etsi_cam::CAM convertEgoDataCam(const pi::EgoData msg);
 
   /**
-   * @brief Converts an ObjectList message to an ETSI CPM message using the UTM transform
+   * @brief Converts an ObjectList message to an ETSI CPM message using the UTM transform. Roadside units and other
+   *        actors that are no vehicles send an originating RSU container, all others a vehicle container
    *
    * @param msg ObjectList to convert
    * @param station_id ETSI station id to report the CPM under
    * @return converted CollectivePerceptionMessage
    */
-  etsi_cpm::CollectivePerceptionMessage convertObjectListCpm(
-      const pi::ObjectList& msg,
-      uint32_t station_id,
-      uint8_t station_type = etsi_cpm::WrappedCpmContainer::CHOICE_CONTAINER_DATA_ORIGINATING_VEHICLE_CONTAINER);
+  etsi_cpm::CollectivePerceptionMessage convertObjectListCpm(const pi::ObjectList& msg, uint32_t station_id);
 
   /**
    * @brief Resolves the UTM zone/hemisphere to convert the given frame into, shared by both the CAM
@@ -384,6 +382,8 @@ class CarlaConverter : public rclcpp::Node {
   std::map<std::string, uint32_t> dynamic_station_id_map_;
   // CARLA id per role name of the actors that can be ITS stations, from the latest actor list
   std::map<std::string, cm::CarlaActorInfo::_id_type> station_actor_ids_;
+  // CARLA type per id of the actors that can be ITS stations, from the latest actor list
+  std::map<cm::CarlaActorInfo::_id_type, std::string> station_actor_types_;
 
   Publisher<pi::ObjectList> pub_objects_carla_map_;
   Publisher<pi::ObjectList> pub_traffic_lights_carla_map_;
