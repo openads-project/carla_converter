@@ -29,6 +29,29 @@ gm::Vector3 rotateIntoActorFrame(const gm::Vector3& vector, const gm::Quaternion
   return tf2::toMsg(tf2::quatRotate(quat_tf.inverse(), vector_tf));
 }
 
+/**
+ * @brief Converts a CARLA object classification to a perception_msgs object classification
+ *
+ * @param classification_carla classification of a derived_object_msgs Object
+ * @return matching perception_msgs classification type, or unclassified if unsupported
+ */
+uint8_t convertClassification(const uint8_t classification_carla) {
+  switch (classification_carla) {
+    case dom::Object::CLASSIFICATION_PEDESTRIAN:
+      return pi::ObjectClassification::PEDESTRIAN;
+    case dom::Object::CLASSIFICATION_BIKE:
+      return pi::ObjectClassification::BICYCLE;
+    case dom::Object::CLASSIFICATION_MOTORCYCLE:
+      return pi::ObjectClassification::MOTORCYCLE;
+    case dom::Object::CLASSIFICATION_CAR:
+      return pi::ObjectClassification::CAR;
+    case dom::Object::CLASSIFICATION_TRUCK:
+      return pi::ObjectClassification::UTILITY;
+    default:
+      return pi::ObjectClassification::UNCLASSIFIED;
+  }
+}
+
 }  // namespace
 
 CarlaConverter::CarlaConverter() : Node("carla_converter") {
@@ -703,6 +726,13 @@ void CarlaConverter::publishEgoDataAndCam(const std::string& actor_name,
   // reference point for object position
   msg_ego_data_.state.reference_point.value = pi::ObjectReferencePoint::GEOMETRIC_CENTER;
 
+  // classification from /carla/objects, which also gives the CAM its station type and, for vehicles, its reference
+  // position at the front of the vehicle
+  pi::ObjectClassification classification;
+  classification.type = ego_classification_map_[actor_name];
+  classification.probability = 1.0;  // always 1.0 as source is CARLA
+  msg_ego_data_.state.classifications = {classification};
+
   // fill variances
   oa::setContinuousStateCovarianceAt(msg_ego_data_.state, pi::EGO::X, pi::EGO::X, pos_variances_);
   oa::setContinuousStateCovarianceAt(msg_ego_data_.state, pi::EGO::Y, pi::EGO::Y, pos_variances_);
@@ -901,9 +931,10 @@ pi::ObjectList CarlaConverter::convertObjectArray(const dom::ObjectArray::ConstS
       // only continue if ego_info_set_
       if (!ego_info_set_map_[actor_name]) continue;
 
-      // get shape from actor_name vehicle
+      // get shape and classification from actor_name vehicle
       if (static_cast<uint32_t>(ego_id_map_[actor_name]) == msg->objects[i].id) {
         ego_shape_map_[actor_name] = msg->objects[i].shape;
+        ego_classification_map_[actor_name] = convertClassification(msg->objects[i].classification);
         ego_shape_set_map_[actor_name] = true;
       }
     }
@@ -957,26 +988,7 @@ pi::ObjectList CarlaConverter::convertObjectArray(const dom::ObjectArray::ConstS
 
     objectTemp.state.classifications.resize(1);
     objectTemp.state.classifications[0].probability = 1.0;  // always 1.0 as source is CARLA
-    switch (static_cast<int>(msg->objects[i].classification)) {
-      case dom::Object::CLASSIFICATION_PEDESTRIAN:
-        objectTemp.state.classifications[0].type = pi::ObjectClassification::PEDESTRIAN;
-        break;
-      case dom::Object::CLASSIFICATION_BIKE:
-        objectTemp.state.classifications[0].type = pi::ObjectClassification::BICYCLE;
-        break;
-      case dom::Object::CLASSIFICATION_MOTORCYCLE:
-        objectTemp.state.classifications[0].type = pi::ObjectClassification::MOTORCYCLE;
-        break;
-      case dom::Object::CLASSIFICATION_CAR:
-        objectTemp.state.classifications[0].type = pi::ObjectClassification::CAR;
-        break;
-      case dom::Object::CLASSIFICATION_TRUCK:
-        objectTemp.state.classifications[0].type = pi::ObjectClassification::UTILITY;
-        break;
-      default:
-        objectTemp.state.classifications[0].type = pi::ObjectClassification::UNCLASSIFIED;
-        break;
-    }
+    objectTemp.state.classifications[0].type = convertClassification(msg->objects[i].classification);
 
     // set z for vehicles to center
     if (objectTemp.state.classifications[0].type != pi::ObjectClassification::PEDESTRIAN) {

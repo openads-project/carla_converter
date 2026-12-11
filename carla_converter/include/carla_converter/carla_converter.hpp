@@ -415,6 +415,7 @@ class CarlaConverter : public rclcpp::Node {
   std::map<std::string, double> ego_steering_angle_max_map_;
   std::map<std::string, gm::Accel> ego_acceleration_map_;
   std::map<std::string, sm::SolidPrimitive> ego_shape_map_;
+  std::map<std::string, uint8_t> ego_classification_map_;
   std::map<std::string, ssm::NavSatFix> ego_gnss_map_;
 
   // actors whose ego data is tracked (ego_data_actors, cam_actors and vehicles selected via cam_penetration_rate)
