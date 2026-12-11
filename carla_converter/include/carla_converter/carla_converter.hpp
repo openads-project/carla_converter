@@ -132,47 +132,52 @@ class CarlaConverter : public rclcpp::Node {
   void subscribeCustomTopics();
 
   /**
-   * @brief Tracks the ego data of the given actor, which is needed for its EgoData and CAMs,
-   *        and sets up its ego_data publisher if it is from ego_data_actors. If actor_id is not set, also
-   *        subscribes the odometry/vehicle_status/vehicle_info/gnss/imu topics for the
-   *        actor (topic-driven actor). If actor_id is set, no such topics exist for the
-   *        actor (e.g. a co-simulation-driven actor with no individual CARLA ROS bridge
-   *        topics); its identity/state is instead seeded directly and it is later driven
-   *        by matching /carla/objects entries (see actorListCallback, objectsCallback)
+   * @brief Subscribes the odometry/vehicle_status/vehicle_info/gnss/imu topics of the given actor from
+   *        ego_data_actors and sets up its ego_data publisher
    *
-   * @param actor_name name to register/publish the actor under
-   * @param actor_id CARLA actor id, only set for actors with no individual topics
+   * @param actor_name name of the CARLA actor
    */
-  void setupEgoDataActor(const std::string& actor_name, std::optional<cm::CarlaEgoVehicleInfo::_id_type> actor_id = std::nullopt);
+  void setupEgoDataActor(const std::string& actor_name);
 
   /**
-   * @brief Resolves the CARLA ids of configured actors and selects the vehicles that send CAMs
-   *        in addition to cam_actors, so that cam_penetration_rate is met as closely as possible,
-   *        as cam_actors count towards the rate and always send CAMs
+   * @brief Resolves the CARLA ids of configured actors and determines the actors that send CAMs: cam_actors, and
+   *        further vehicles selected so that cam_penetration_rate is met as closely as possible, as cam_actors count
+   *        towards the rate and always send CAMs
    *
    * @param msg incoming CarlaActorList message
    */
   void actorListCallback(const cm::CarlaActorList::ConstSharedPtr msg);
 
   /**
-   * @brief Fills EgoData from the given kinematic state and publishes it for ego_data_actors; also
-   *        converts it to a CAM for cam_actors and vehicles selected via cam_penetration_rate.
-   *        Shared by odometry-topic-driven actors (via odometryCallback)
-   *        and actors driven directly from /carla/objects (via objectsCallback)
+   * @brief Fills EgoData from the given kinematic state, shared by the EgoData output of ego_data_actors and the CAM
+   *        output. The steering angle is left unset.
    *
-   * @param actor_name name of the CARLA actor
    * @param header header (frame/stamp) of the source message
-   * @param pose pose of the actor
-   * @param velocity_linear linear velocity of the actor (child frame)
-   * @param yaw_rate yaw rate of the actor (child frame)
-   * @param acceleration_linear linear acceleration of the actor (child frame)
+   * @param pose pose of the actor, with the position at the bottom of vehicles as in CARLA
+   * @param velocity_linear linear velocity of the actor (actor frame)
+   * @param yaw_rate yaw rate of the actor
+   * @param acceleration_linear linear acceleration of the actor (actor frame)
+   * @param vehicle_id CARLA actor id
+   * @param shape bounding box of the actor
+   * @param classification perception_msgs classification type of the actor
+   * @return filled EgoData
    */
-  void publishEgoDataAndCam(const std::string& actor_name,
-                            const std_msgs::msg::Header& header,
-                            const gm::Pose& pose,
-                            const gm::Vector3& velocity_linear,
-                            double yaw_rate,
-                            const gm::Vector3& acceleration_linear);
+  pi::EgoData buildEgoData(const std_msgs::msg::Header& header,
+                           const gm::Pose& pose,
+                           const gm::Vector3& velocity_linear,
+                           double yaw_rate,
+                           const gm::Vector3& acceleration_linear,
+                           pi::EgoData::_vehicle_id_type vehicle_id,
+                           const sm::SolidPrimitive& shape,
+                           uint8_t classification) const;
+
+  /**
+   * @brief Converts the state of an actor from /carla/objects to a CAM and publishes it
+   *
+   * @param actor_name name to publish the CAM under
+   * @param object the actor's entry in /carla/objects
+   */
+  void publishCam(const std::string& actor_name, const dom::Object& object);
 
   /**
    * @brief Stores the latest GNSS fix for the given actor
@@ -207,7 +212,7 @@ class CarlaConverter : public rclcpp::Node {
   void vehicleInfoCallback(const cm::CarlaEgoVehicleInfo::ConstSharedPtr msg, std::string actor_name);
 
   /**
-   * @brief Converts odometry to EgoData and publishes it; also attempts CAM conversion
+   * @brief Converts odometry to EgoData and publishes it
    *
    * @param msg incoming Odometry message
    * @param actor_name name of the CARLA actor
@@ -215,7 +220,8 @@ class CarlaConverter : public rclcpp::Node {
   void odometryCallback(const nm::Odometry::ConstSharedPtr msg, std::string actor_name);
 
   /**
-   * @brief Converts the global CARLA object array and publishes per-actor transformed object lists
+   * @brief Converts the global CARLA object array and publishes per-actor transformed object lists, as well as the
+   *        CAMs of cam_actors and vehicles selected via cam_penetration_rate
    *
    * @param msg incoming ObjectArray message
    */
@@ -418,12 +424,11 @@ class CarlaConverter : public rclcpp::Node {
   std::map<std::string, uint8_t> ego_classification_map_;
   std::map<std::string, ssm::NavSatFix> ego_gnss_map_;
 
-  // actors whose ego data is tracked (ego_data_actors, cam_actors and vehicles selected via cam_penetration_rate)
-  std::set<std::string> tracked_actors_;
+  // actors that send CAMs (CARLA id -> name to publish under): cam_actors and vehicles selected via cam_penetration_rate
+  std::map<dom::Object::_id_type, std::string> cam_senders_;
   // vehicles currently selected via cam_penetration_rate
   std::set<std::string> cam_penetration_actors_;
 
-  pi::EgoData msg_ego_data_;
   pi::ObjectList::SharedPtr msg_traffic_lights_;
 
   // set flags

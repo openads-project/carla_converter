@@ -38,17 +38,17 @@ flowchart LR
 
 | Topic | Type | Description |
 | --- | --- | --- |
-| `/carla/objects` | `derived_object_msgs/msg/ObjectArray` | Objects in the CARLA environment |
-| `/carla/actor_list` | `carla_msgs/msg/CarlaActorList` | CARLA actor list, used to resolve actor ids of configured actors (e.g. infrastructure units without `vehicle_info`) and as vehicle population for `cam_penetration_rate` |
+| `/carla/objects` | `derived_object_msgs/msg/ObjectArray` | Objects in the CARLA environment, also the source of all CAMs |
+| `/carla/actor_list` | `carla_msgs/msg/CarlaActorList` | CARLA actor list, used to resolve actor ids of configured actors (e.g. infrastructure units without `vehicle_info`), to find the actors from `cam_actors` and as vehicle population for `cam_penetration_rate` |
 | `/carla/traffic_lights/info` | `carla_msgs/msg/CarlaTrafficLightInfoList` | Global traffic light information |
 | `/carla/traffic_lights/status` | `carla_msgs/msg/CarlaTrafficLightStatusList` | Global traffic light status |
 | `/carla/world_info` | `carla_msgs/msg/CarlaWorldInfo` | CARLA world/map info |
-| `"/carla/" + actor_name + "/vehicle_info"` | `carla_msgs/msg/CarlaEgoVehicleInfo` | Vehicle metadata for actors from `ego_data_actors`, `cam_actors` and `object_list_actors` |
+| `"/carla/" + actor_name + "/vehicle_info"` | `carla_msgs/msg/CarlaEgoVehicleInfo` | Vehicle metadata for actors from `ego_data_actors` and `object_list_actors` |
 | `"/carla/" + actor_name + "/v2x_objectlist"` | `derived_object_msgs/msg/ObjectArray` | Actor's own ideal object sensor feed, for each actor from `cpm_actors` |
-| `"/carla/" + actor_name + "/odometry"` | `nav_msgs/msg/Odometry` | Odometry for each actor from `ego_data_actors` and `cam_actors` |
-| `"/carla/" + actor_name + "/vehicle_status"` | `carla_msgs/msg/CarlaEgoVehicleStatus` | Vehicle status for each actor from `ego_data_actors` and `cam_actors` |
-| `"/carla/" + actor_name + "/gnss"` | `sensor_msgs/msg/NavSatFix` | GNSS fix for each actor from `ego_data_actors` and `cam_actors` |
-| `"/carla/" + actor_name + "/imu"` | `sensor_msgs/msg/Imu` | IMU data for each actor from `ego_data_actors` and `cam_actors` |
+| `"/carla/" + actor_name + "/odometry"` | `nav_msgs/msg/Odometry` | Odometry for each actor from `ego_data_actors` |
+| `"/carla/" + actor_name + "/vehicle_status"` | `carla_msgs/msg/CarlaEgoVehicleStatus` | Vehicle status for each actor from `ego_data_actors` |
+| `"/carla/" + actor_name + "/gnss"` | `sensor_msgs/msg/NavSatFix` | GNSS fix for each actor from `ego_data_actors` |
+| `"/carla/" + actor_name + "/imu"` | `sensor_msgs/msg/Imu` | IMU data for each actor from `ego_data_actors` |
 | `"/carla/" + topic_name` | `derived_object_msgs/msg/ObjectArray` | Custom CARLA ObjectArray topics that are subscribed and converted automatically |
 | `topic.first` | `perception_msgs/msg/ObjectList` | Any object list topic matching `cpm_topic_pattern` (and not published by this node) is subscribed and converted to CPM automatically |
 
@@ -64,7 +64,7 @@ flowchart LR
 | `"~/" + actor_name + "/ego_data"` | `perception_msgs/msg/EgoData` | Ego state for each actor from `ego_data_actors` |
 | `"~/" + topic_name` | `perception_msgs/msg/ObjectList` | Converted output for each custom CARLA ObjectArray topic |
 | `"~/" + cpm_topic_suffix` | `etsi_its_cpm_ts_msgs/msg/CollectivePerceptionMessage` | CPM for each topic discovered via `cpm_topic_pattern` (a trailing `object_list` is replaced by `cpm`, otherwise `/cpm` is appended; requires the source header stamp to be current unix time) |
-| `"~/" + actor_name + "/etsi_cam"` | `etsi_its_cam_msgs/msg/CAM` | Ego state converted to CAM for each actor from `cam_actors` and each vehicle selected via `cam_penetration_rate` (requires simulation time to be of valid unix time) |
+| `"~/" + actor_name + "/etsi_cam"` | `etsi_its_cam_msgs/msg/CAM` | State from `/carla/objects` converted to CAM for each actor from `cam_actors` and each vehicle selected via `cam_penetration_rate` (requires simulation time to be of valid unix time) |
 
 #### Parameters
 
