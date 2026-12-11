@@ -286,6 +286,7 @@ class CarlaConverter : public rclcpp::Node {
    *
    * @param msg EgoData to convert
    * @return converted CAM message
+   * @throws std::runtime_error if no UTM frame is found for the EgoData frame
    */
   etsi_cam::CAM convertEgoDataCam(const pi::EgoData msg);
 

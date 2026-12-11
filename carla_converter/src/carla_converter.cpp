@@ -1032,11 +1032,10 @@ etsi_cam::CAM CarlaConverter::convertEgoDataCam(const pi::EgoData msg) {
   etsi_cam::CAM msg_cam;
   int zone = 0;
   bool is_northp = true;
-  if (resolveUtmZone(msg.header.frame_id, msg.header.stamp, zone, is_northp)) {
-    openads_etsi_its_conversion::egodata2cam(msg, msg_cam, *tf2_buffer_, zone, is_northp);
-  } else {
-    RCLCPP_ERROR(this->get_logger(), "Tranformation to global utm frame not found.");
+  if (!resolveUtmZone(msg.header.frame_id, msg.header.stamp, zone, is_northp)) {
+    throw std::runtime_error("Transformation to global utm frame not found.");
   }
+  openads_etsi_its_conversion::egodata2cam(msg, msg_cam, *tf2_buffer_, zone, is_northp);
 
   return msg_cam;
 }
@@ -1048,7 +1047,7 @@ etsi_cpm::CollectivePerceptionMessage CarlaConverter::convertObjectListCpm(const
   int zone = 0;
   bool is_northp = true;
   if (!resolveUtmZone(msg.header.frame_id, msg.header.stamp, zone, is_northp)) {
-    throw std::runtime_error("Tranformation to global utm frame not found.");
+    throw std::runtime_error("Transformation to global utm frame not found.");
   }
   // an empty reference_pose_frame_id reports the origin of the ObjectList frame as the CPM reference position
   openads_etsi_its_conversion::objectlist2cpm(msg, msg_cpm, *tf2_buffer_, station_type, station_id, "", zone, is_northp);
