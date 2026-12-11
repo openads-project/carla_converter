@@ -26,7 +26,6 @@
 #include <geometry_msgs/msg/vector3.hpp>
 #include <nav_msgs/msg/odometry.hpp>
 #include <sensor_msgs/msg/imu.hpp>
-#include <sensor_msgs/msg/nav_sat_fix.hpp>
 #include <shape_msgs/msg/solid_primitive.hpp>
 #include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
 #include <tf2_perception_msgs/tf2_perception_msgs.hpp>
@@ -126,13 +125,13 @@ class CarlaConverter : public rclcpp::Node {
   /**
    * @brief Periodically scans all active topics and subscribes to any new
    *        CARLA ObjectArray topics not yet covered by a static subscription and, if
-   *        cpm_topic_pattern is set, any perception_msgs ObjectList topic
-   *        matching that pattern not already published by this node
+   *        cpm_topic_pattern is set, any perception_msgs ObjectList topic matching
+   *        that pattern, except ~/<actor_name>/object_list of cpm_actors
    */
   void subscribeCustomTopics();
 
   /**
-   * @brief Subscribes the odometry/vehicle_status/vehicle_info/gnss/imu topics of the given actor from
+   * @brief Subscribes the odometry/vehicle_status/vehicle_info/imu topics of the given actor from
    *        ego_data_actors and sets up its ego_data publisher
    *
    * @param actor_name name of the CARLA actor
@@ -179,14 +178,6 @@ class CarlaConverter : public rclcpp::Node {
   void publishCam(const std::string& actor_name, const dom::Object& object);
 
   /**
-   * @brief Stores the latest GNSS fix for the given actor
-   *
-   * @param msg incoming NavSatFix message
-   * @param actor_name name of the CARLA actor
-   */
-  void gnssCallback(const ssm::NavSatFix::ConstSharedPtr msg, std::string actor_name);
-
-  /**
    * @brief Stores the latest IMU linear acceleration for the given actor
    *
    * @param msg incoming IMU message
@@ -227,7 +218,7 @@ class CarlaConverter : public rclcpp::Node {
   void objectsCallback(const dom::ObjectArray::ConstSharedPtr msg);
 
   /**
-   * @brief Converts a cpm_actor's own ideal object sensor ObjectArray (/carla/<actor_name>/v2x_objectlist)
+   * @brief Converts a cpm_actor's own ideal object sensor ObjectArray (/carla/<actor_name>/<cpm_objects_topic>)
    *        to CPM and publishes it.
    *
    * @param msg incoming ObjectArray message
@@ -369,7 +360,6 @@ class CarlaConverter : public rclcpp::Node {
   Subscriber<cm::CarlaTrafficLightStatusList> sub_traffic_light_status_;
   Subscriber<cm::CarlaWorldInfo> sub_world_info_;
 
-  std::map<std::string, Subscriber<ssm::NavSatFix>> sub_gnss_map_;
   std::map<std::string, Subscriber<ssm::Imu>> sub_imu_map_;
   std::map<std::string, Subscriber<nm::Odometry>> sub_odometry_map_;
   std::map<std::string, Subscriber<cm::CarlaEgoVehicleStatus>> sub_vehicle_status_map_;
@@ -406,7 +396,9 @@ class CarlaConverter : public rclcpp::Node {
   std::set<std::string> cam_actors_;
   std::vector<std::string> object_list_actors_;
   std::vector<std::string> cpm_actors_;
+  std::string cpm_objects_topic_ = "v2x_objectlist";
   std::string cpm_topic_pattern_;
+  std::optional<std::regex> cpm_topic_regex_;  // compiled cpm_topic_pattern, empty if not set
   double pos_variances_ = 0.0;
   double vel_variances_ = 0.0;
   double acc_variances_ = 0.0;
@@ -425,7 +417,6 @@ class CarlaConverter : public rclcpp::Node {
   std::map<std::string, gm::Accel> ego_acceleration_map_;
   std::map<std::string, sm::SolidPrimitive> ego_shape_map_;
   std::map<std::string, uint8_t> ego_classification_map_;
-  std::map<std::string, ssm::NavSatFix> ego_gnss_map_;
 
   // actors that send CAMs (CARLA id -> name to publish under): cam_actors and vehicles selected via cam_penetration_rate
   std::map<dom::Object::_id_type, std::string> cam_senders_;
@@ -437,7 +428,6 @@ class CarlaConverter : public rclcpp::Node {
   // set flags
   std::map<std::string, bool> ego_shape_set_map_;
   std::map<std::string, bool> ego_status_set_map_;
-  std::map<std::string, bool> ego_gnss_set_map_;
   std::map<std::string, bool> ego_info_set_map_;
 };
 

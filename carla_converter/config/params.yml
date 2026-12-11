@@ -4,7 +4,8 @@
     ego_data_actors: "ego_vehicle"      # actors (comma-separated role names) that publish EgoData
     cam_actors: "ego_vehicle"           # actors that publish CAMs, independent of ego_data_actors; empty: none
     object_list_actors: "ego_vehicle"   # actors that publish the object list in their frame
-    cpm_actors: ""                      # subset of object_list_actors that publish CPMs from /carla/<actor>/v2x_objectlist
+    cpm_actors: ""                      # subset of object_list_actors that publish CPMs from /carla/<actor>/<cpm_objects_topic>
+    cpm_objects_topic: "v2x_objectlist" # ideal object sensor topic of cpm_actors
     cpm_topic_pattern: ""               # regex of ObjectList topics that are additionally converted to CPMs; empty: none
     pos_variances: 0.0                  # position variance [m^2]
     vel_variances: 0.0                  # velocity variance [m^2/s^2]
@@ -16,5 +17,5 @@
     enable_traffic_lights: false        # enable traffic light subscriptions and publishing
     traffic_light_frequency: 10.0       # publishing frequency for traffic lights [Hz]
     # percentage of all vehicles on the map that send CAMs [%]: cam_actors count towards it and always send CAMs,
-    # further vehicles are selected up to the nearest number of vehicles, 0 logs a warning, -1 disables it
+    # further vehicles are selected up to the nearest number of vehicles, -1 disables it
     cam_penetration_rate: -1.0

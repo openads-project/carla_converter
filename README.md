@@ -18,7 +18,7 @@
 The [carla_converter](carla_converter/README.md) node converts CARLA actor, object, traffic light, and world information into OpenADS-compatible messages. It only changes the message format and does not perform OpenADStack or vehicle-specific transformations. Key features:
 
 - **Object conversion**: converts CARLA object arrays into OpenADS object list outputs.
-- **Per-actor ego outputs**: publishes ego data from odometry, vehicle status, vehicle info, GNSS, and IMU inputs.
+- **Per-actor ego outputs**: publishes ego data from odometry, vehicle status, vehicle info, and IMU inputs.
 - **Traffic light support**: optionally converts CARLA traffic light info and status streams into traffic light object lists.
 - **Configurable integration**: exposes launch arguments and parameters for topic remapping, actor selection, covariance values, fixed frames, namespace, node name, and log level.
 

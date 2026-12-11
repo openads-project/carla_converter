@@ -66,13 +66,17 @@ CarlaConverter::CarlaConverter() : Node("carla_converter") {
                                 "Comma-separated list of actor names to publish object lists for", false, false, true);
   this->declareAndLoadParameter("cpm_actors", cpm_actors_string_,
                                 "Comma-separated subset of object_list_actors to publish CPM messages. Each actor's CPM is "
-                                "sourced from its own ideal object sensor topic (/carla/<actor_name>/v2x_objectlist). "
+                                "sourced from its own ideal object sensor topic (/carla/<actor_name>/<cpm_objects_topic>). "
                                 "Use cpm_topic_pattern instead if an actor has no such topic but publishes a custom "
                                 "object list.",
                                 false, false, true);
+  this->declareAndLoadParameter("cpm_objects_topic", cpm_objects_topic_,
+                                "Name of the ideal object sensor topic that cpm_actors source their CPMs from "
+                                "(/carla/<actor_name>/<cpm_objects_topic>)",
+                                false, false, true);
   this->declareAndLoadParameter("cpm_topic_pattern", cpm_topic_pattern_,
-                                "Regex matched against discovered perception_msgs/ObjectList topics; matching topics not "
-                                "already published by this node get an additional CPM conversion and publisher.",
+                                "Regex matched against discovered perception_msgs/ObjectList topics; matching topics get an "
+                                "additional CPM conversion and publisher, except ~/<actor_name>/object_list of cpm_actors.",
                                 false, false, true);
   this->declareAndLoadParameter("pos_variances", pos_variances_, "Position variance [m^2]", true, false, false);
   this->declareAndLoadParameter("vel_variances", vel_variances_, "Velocity variance [m^2/s^2]", true, false, false);
@@ -222,6 +226,16 @@ void CarlaConverter::setup() {
     cpm_actors_.push_back(actor_name);
   }
 
+  // compile cpm_topic_pattern once, so that an invalid regex fails at startup
+  if (!cpm_topic_pattern_.empty()) {
+    try {
+      cpm_topic_regex_.emplace(cpm_topic_pattern_);
+    } catch (const std::regex_error& e) {
+      RCLCPP_FATAL(this->get_logger(), "Invalid cpm_topic_pattern '%s': %s, exiting", cpm_topic_pattern_.c_str(), e.what());
+      exit(EXIT_FAILURE);
+    }
+  }
+
   // setup callback functions
   auto vehicleInfoArgCallback = [this](const std::string& actor_name) {
     return [this, actor_name](const cm::CarlaEgoVehicleInfo::ConstSharedPtr msg) -> void {
@@ -299,7 +313,7 @@ void CarlaConverter::setup() {
         INFO, "Subscribed /carla object topics for actor " << actor_name << " and publishing ~/" << actor_name << "/object_list");
 
     // additionally setup a CPM publisher for actors configured as CPM sources, sourced from that
-    // actor's own ideal object sensor topic (/carla/<actor_name>/v2x_objectlist).
+    // actor's own ideal object sensor topic (/carla/<actor_name>/<cpm_objects_topic>).
     // A custom object list topic matching cpm_topic_pattern is the other supported CPM source.
     if (std::find(cpm_actors_.begin(), cpm_actors_.end(), actor_name) != cpm_actors_.end()) {
       Publisher<etsi_cpm::CollectivePerceptionMessage> pub_cpm =
@@ -307,11 +321,11 @@ void CarlaConverter::setup() {
       pub_etsi_cpm_map_.insert({actor_name, pub_cpm});
 
       Subscriber<dom::ObjectArray> sub_cpm_objects = this->create_subscription<dom::ObjectArray>(
-          "/carla/" + actor_name + "/v2x_objectlist", 1, cpmObjectsArgCallback(actor_name));
+          "/carla/" + actor_name + "/" + cpm_objects_topic_, 1, cpmObjectsArgCallback(actor_name));
       sub_cpm_objects_map_.insert({actor_name, sub_cpm_objects});
 
-      ROS_LOG_STREAM(INFO, "Publishing CPM for actor " << actor_name << " to ~/" << actor_name << "/cpm, sourced from '/carla/"
-                                                       << actor_name << "/v2x_objectlist'");
+      ROS_LOG_STREAM(INFO, "Publishing CPM for actor " << actor_name << " to ~/" << actor_name << "/cpm, sourced from '"
+                                                       << sub_cpm_objects->get_topic_name() << "'");
     }
   }
 
@@ -343,10 +357,6 @@ void CarlaConverter::setupEgoDataActor(const std::string& actor_name) {
       CarlaConverter::vehicleInfoCallback(msg, actor_name);
     };
   };
-  auto gnssArgCallback = [this](const std::string& actor_name) {
-    return
-        [this, actor_name](const ssm::NavSatFix::ConstSharedPtr msg) -> void { CarlaConverter::gnssCallback(msg, actor_name); };
-  };
   auto imuArgCallback = [this](const std::string& actor_name) {
     return [this, actor_name](const ssm::Imu::ConstSharedPtr msg) -> void { CarlaConverter::imuCallback(msg, actor_name); };
   };
@@ -361,8 +371,6 @@ void CarlaConverter::setupEgoDataActor(const std::string& actor_name) {
       "/carla/" + actor_name + "/vehicle_status", 1, vehicleStatusArgCallback(actor_name));
   Subscriber<cm::CarlaEgoVehicleInfo> sub_vehicle_info = this->create_subscription<cm::CarlaEgoVehicleInfo>(
       "/carla/" + actor_name + "/vehicle_info", qosLatching, vehicleInfoArgCallback(actor_name));
-  Subscriber<ssm::NavSatFix> sub_gnss =
-      this->create_subscription<ssm::NavSatFix>("/carla/" + actor_name + "/gnss", 1, gnssArgCallback(actor_name));
   Subscriber<ssm::Imu> sub_imu =
       this->create_subscription<ssm::Imu>("/carla/" + actor_name + "/imu", 1, imuArgCallback(actor_name));
 
@@ -370,7 +378,6 @@ void CarlaConverter::setupEgoDataActor(const std::string& actor_name) {
   sub_odometry_map_.insert({actor_name, sub_odometry});
   sub_vehicle_status_map_.insert({actor_name, sub_vehicle_status});
   sub_vehicle_info_map_.insert({actor_name, sub_vehicle_info});
-  sub_gnss_map_.insert({actor_name, sub_gnss});
   sub_imu_map_.insert({actor_name, sub_imu});
 
   // setup ego_data publisher
@@ -434,20 +441,23 @@ void CarlaConverter::actorListCallback(const cm::CarlaActorList::ConstSharedPtr 
     }
   }
 
-  // -1 disables cam_penetration_rate. 0 cannot be met if cam_actors_ exist, which always send CAMs
+  // -1 disables cam_penetration_rate
   if (cam_penetration_rate_ < 0.0) {
     cam_senders_ = std::move(cam_senders);
     cam_penetration_actors_.clear();
     return;
   }
-  if (cam_penetration_rate_ == 0.0) {
+
+  // cam_actors always send CAMs, even if they alone exceed the rate
+  const auto n_target = static_cast<size_t>(std::lround(cam_penetration_rate_ / 100.0 * static_cast<double>(n_vehicles)));
+  if (n_cam_actors > n_target) {
     RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 60000,
-                         "cam_penetration_rate is 0 %%, only cam_actors send CAMs. Set it to -1 to disable it");
+                         "cam_actors alone exceed cam_penetration_rate (%.1f %%): %zu of %zu vehicles send CAMs instead of %zu",
+                         cam_penetration_rate_, n_cam_actors, n_vehicles, n_target);
   }
 
   // select vehicles up to the nearest number of vehicles matching the rate; vehicles selected before
   // come first, so that they do not switch CAMs on and off when the population changes
-  const auto n_target = static_cast<size_t>(std::lround(cam_penetration_rate_ / 100.0 * static_cast<double>(n_vehicles)));
   std::stable_partition(candidates.begin(), candidates.end(),
                         [this](const auto& candidate) { return cam_penetration_actors_.count(candidate.first) > 0; });
   std::set<std::string> selected;
@@ -483,8 +493,9 @@ void CarlaConverter::subscribeCustomTopics() {
     std::string topic_type = topic.second[0];
 
     if (topic_type == "derived_object_msgs/msg/ObjectArray") {
-      // skip the global feed and any per-actor "ideal" object sensor topic (/carla/<actor>/v2x_objectlist)
-      std::regex pattern_objects("/carla/.*\\/objects");
+      // skip the global feed and the per-actor object sensors (/carla/<actor>/objects); other ObjectArrays
+      // such as /carla/<actor>/v2x_objectlist are converted to ~/<actor>/...
+      static const std::regex pattern_objects("/carla/.*\\/objects");
       if (topic_name == kCarlaObjectsTopic || std::regex_match(topic_name, pattern_objects)) continue;
 
       // remove "/carla/"
@@ -507,7 +518,7 @@ void CarlaConverter::subscribeCustomTopics() {
 
     } else if (topic_type == "perception_msgs/msg/ObjectList") {
       // dynamic ObjectList -> CPM discovery is opt-in
-      if (cpm_topic_pattern_.empty()) continue;
+      if (!cpm_topic_regex_) continue;
 
       // skip if topic is already subscribed
       if (sub_dynamic_cpm_map_.find(topic_name) != sub_dynamic_cpm_map_.end()) continue;
@@ -524,8 +535,7 @@ void CarlaConverter::subscribeCustomTopics() {
       if (is_own_cpm_topic) continue;
 
       // match against the configured pattern
-      std::regex pattern_cpm_topic(cpm_topic_pattern_);
-      if (!std::regex_match(topic_name, pattern_cpm_topic)) continue;
+      if (!std::regex_match(topic_name, *cpm_topic_regex_)) continue;
 
       // derive the mirrored output topic name (.../object_list -> .../cpm, else append /cpm)
       std::string cpm_topic_suffix = topic_name;
@@ -551,12 +561,6 @@ void CarlaConverter::subscribeCustomTopics() {
                                << topic_name << "' (matches cpm_topic_pattern) and publishing ~/" << cpm_topic_suffix);
     }
   }
-}
-
-void CarlaConverter::gnssCallback(const ssm::NavSatFix::ConstSharedPtr msg, std::string actor_name) {
-  // get gnss position from actor_name vehicle
-  ego_gnss_map_[actor_name] = *msg;
-  ego_gnss_set_map_[actor_name] = true;
 }
 
 void CarlaConverter::imuCallback(const ssm::Imu::ConstSharedPtr msg, std::string actor_name) {

@@ -15,13 +15,12 @@ flowchart LR
     S3:::hidden -->|/carla/traffic_lights/status| NODE
     S4:::hidden -->|/carla/world_info| NODE
     S5:::hidden -->|'/carla/' + actor_name + '/vehicle_info'| NODE
-    S6:::hidden -->|'/carla/' + actor_name + '/v2x_objectlist'| NODE
+    S6:::hidden -->|'/carla/' + actor_name + '/' + cpm_objects_topic_| NODE
     S7:::hidden -->|'/carla/' + actor_name + '/odometry'| NODE
     S8:::hidden -->|'/carla/' + actor_name + '/vehicle_status'| NODE
-    S9:::hidden -->|'/carla/' + actor_name + '/gnss'| NODE
-    S10:::hidden -->|'/carla/' + actor_name + '/imu'| NODE
-    S11:::hidden -->|'/carla/' + topic_name| NODE
-    S12:::hidden -->|topic.first| NODE
+    S9:::hidden -->|'/carla/' + actor_name + '/imu'| NODE
+    S10:::hidden -->|'/carla/' + topic_name| NODE
+    S11:::hidden -->|topic.first| NODE
     NODE -->|~/object_list| P0:::hidden
     NODE -->|~/traffic_lights| P1:::hidden
     NODE -->|~/map_info| P2:::hidden
@@ -44,13 +43,12 @@ flowchart LR
 | `/carla/traffic_lights/status` | `carla_msgs/msg/CarlaTrafficLightStatusList` | Global traffic light status |
 | `/carla/world_info` | `carla_msgs/msg/CarlaWorldInfo` | CARLA world/map info |
 | `"/carla/" + actor_name + "/vehicle_info"` | `carla_msgs/msg/CarlaEgoVehicleInfo` | Vehicle metadata for actors from `ego_data_actors` and `object_list_actors` |
-| `"/carla/" + actor_name + "/v2x_objectlist"` | `derived_object_msgs/msg/ObjectArray` | Actor's own ideal object sensor feed, for each actor from `cpm_actors` |
+| `"/carla/" + actor_name + "/" + cpm_objects_topic_` | `derived_object_msgs/msg/ObjectArray` | Actor's own ideal object sensor feed, for each actor from `cpm_actors` |
 | `"/carla/" + actor_name + "/odometry"` | `nav_msgs/msg/Odometry` | Odometry for each actor from `ego_data_actors` |
 | `"/carla/" + actor_name + "/vehicle_status"` | `carla_msgs/msg/CarlaEgoVehicleStatus` | Vehicle status for each actor from `ego_data_actors` |
-| `"/carla/" + actor_name + "/gnss"` | `sensor_msgs/msg/NavSatFix` | GNSS fix for each actor from `ego_data_actors` |
 | `"/carla/" + actor_name + "/imu"` | `sensor_msgs/msg/Imu` | IMU data for each actor from `ego_data_actors` |
 | `"/carla/" + topic_name` | `derived_object_msgs/msg/ObjectArray` | Custom CARLA ObjectArray topics that are subscribed and converted automatically |
-| `topic.first` | `perception_msgs/msg/ObjectList` | Any object list topic matching `cpm_topic_pattern` (and not published by this node) is subscribed and converted to CPM automatically |
+| `topic.first` | `perception_msgs/msg/ObjectList` | Any object list topic matching `cpm_topic_pattern`, except `~/<actor_name>/object_list` of `cpm_actors`, is subscribed and converted to CPM automatically |
 
 #### Published Topics
 
@@ -73,8 +71,9 @@ flowchart LR
 | `ego_data_actors` | `string` | `"ego_vehicle"` | Comma-separated list of actor names to publish ego data for |
 | `cam_actors` | `string` | `"ego_vehicle"` | Comma-separated list of actor names to publish CAM messages for, independent of ego_data_actors. Leave empty to publish no CAMs for configured actors. |
 | `object_list_actors` | `string` | `"ego_vehicle"` | Comma-separated list of actor names to publish object lists for |
-| `cpm_actors` | `string` | - | Comma-separated subset of object_list_actors to publish CPM messages. Each actor's CPM is sourced from its own ideal object sensor topic (/carla/<actor_name>/v2x_objectlist). Use cpm_topic_pattern instead if an actor has no such topic but publishes a custom object list. |
-| `cpm_topic_pattern` | `string` | - | Regex matched against discovered perception_msgs/ObjectList topics; matching topics not already published by this node get an additional CPM conversion and publisher. |
+| `cpm_actors` | `string` | - | Comma-separated subset of object_list_actors to publish CPM messages. Each actor's CPM is sourced from its own ideal object sensor topic (/carla/<actor_name>/<cpm_objects_topic>). Use cpm_topic_pattern instead if an actor has no such topic but publishes a custom object list. |
+| `cpm_objects_topic` | `string` | `"v2x_objectlist"` | Name of the ideal object sensor topic that cpm_actors source their CPMs from (/carla/<actor_name>/<cpm_objects_topic>) |
+| `cpm_topic_pattern` | `string` | - | Regex matched against discovered perception_msgs/ObjectList topics; matching topics get an additional CPM conversion and publisher, except ~/<actor_name>/object_list of cpm_actors. |
 | `pos_variances` | `float` | `0.0` | Position variance [m^2] |
 | `vel_variances` | `float` | `0.0` | Velocity variance [m^2/s^2] |
 | `acc_variances` | `float` | `0.0` | Acceleration variance [m^2/s^4] |
