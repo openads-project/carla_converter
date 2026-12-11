@@ -140,9 +140,8 @@ class CarlaConverter : public rclcpp::Node {
   void setupEgoDataActor(const std::string& actor_name);
 
   /**
-   * @brief Resolves the CARLA ids of configured actors and determines the actors that send CAMs: cam_actors, and
-   *        further vehicles selected so that cam_penetration_rate is met as closely as possible, as cam_actors count
-   *        towards the rate and always send CAMs
+   * @brief Stores the CARLA ids of the actors that can be ITS stations and selects the actors that send CAMs
+   *        (cam_actors plus further vehicles up to cam_penetration_rate)
    *
    * @param msg incoming CarlaActorList message
    */
@@ -323,10 +322,12 @@ class CarlaConverter : public rclcpp::Node {
   bool resolveUtmZone(const std::string& frame_id, const rclcpp::Time& stamp, int& zone, bool& is_northp);
 
   /**
-   * @brief Resolves the ETSI station id to report CPMs from a dynamically discovered ObjectList
-   *        topic. Taken from the objects' sensor_id, which is the inverse of what
-   *        openads_etsi_its_conversion's cpm2objectlist writes, and therefore preserves the station
-   *        identity across a relayed object list.
+   * @brief Resolves the station id for CPMs from a topic matching cpm_topic_pattern
+   *
+   * Tried in this order:
+   * 1. the objects' common sensor_id, which cpm2objectlist sets, so relayed CPMs keep their sender
+   * 2. the CARLA id of the actor named in the topic, e.g. ego_vehicle in ~/ego_vehicle/ideal_objects
+   * 3. a hash of the topic name
    *
    * @param msg incoming ObjectList
    * @param topic_name source topic name
@@ -379,8 +380,10 @@ class CarlaConverter : public rclcpp::Node {
   std::map<std::string, Subscriber<dom::ObjectArray>> sub_cpm_objects_map_;
   std::map<std::string, Subscriber<pi::ObjectList>> sub_dynamic_cpm_map_;
 
-  // station id established for each dynamically discovered CPM topic, see resolveDynamicStationId
+  // last station id per topic matching cpm_topic_pattern
   std::map<std::string, uint32_t> dynamic_station_id_map_;
+  // CARLA id per role name of the actors that can be ITS stations, from the latest actor list
+  std::map<std::string, cm::CarlaActorInfo::_id_type> station_actor_ids_;
 
   Publisher<pi::ObjectList> pub_objects_carla_map_;
   Publisher<pi::ObjectList> pub_traffic_lights_carla_map_;

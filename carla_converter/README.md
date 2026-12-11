@@ -39,7 +39,7 @@ flowchart LR
 | Topic | Type | Description |
 | --- | --- | --- |
 | `/carla/objects` | `derived_object_msgs/msg/ObjectArray` | Objects in the CARLA environment, also the source of all CAMs |
-| `/carla/actor_list` | `carla_msgs/msg/CarlaActorList` | CARLA actor list, used to resolve actor ids of configured actors (e.g. infrastructure units without `vehicle_info`), to find the actors from `cam_actors` and as vehicle population for `cam_penetration_rate` |
+| `/carla/actor_list` | `carla_msgs/msg/CarlaActorList` | CARLA actor list, used to resolve the actor ids, and with them the station ids, of configured actors (e.g. infrastructure units without `vehicle_info`) and of topics matching `cpm_topic_pattern`, to find the actors from `cam_actors` and as vehicle population for `cam_penetration_rate` |
 | `/carla/traffic_lights/info` | `carla_msgs/msg/CarlaTrafficLightInfoList` | Global traffic light information |
 | `/carla/traffic_lights/status` | `carla_msgs/msg/CarlaTrafficLightStatusList` | Global traffic light status |
 | `/carla/world_info` | `carla_msgs/msg/CarlaWorldInfo` | CARLA world/map info |

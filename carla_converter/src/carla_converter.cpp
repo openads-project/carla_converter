@@ -382,6 +382,33 @@ void CarlaConverter::setupEgoDataActor(const std::string& actor_name) {
 }
 
 void CarlaConverter::actorListCallback(const cm::CarlaActorList::ConstSharedPtr msg) {
+  const auto is_configured_actor = [this](const std::string& role_name) {
+    return std::find(object_list_actors_.begin(), object_list_actors_.end(), role_name) != object_list_actors_.end() ||
+           std::find(cpm_actors_.begin(), cpm_actors_.end(), role_name) != cpm_actors_.end() ||
+           std::find(ego_data_actors_.begin(), ego_data_actors_.end(), role_name) != ego_data_actors_.end() ||
+           cam_actors_.count(role_name) > 0;
+  };
+
+  // possible ITS stations by role name: top-level actors except sensors, e.g. vehicles and roadside units
+  // (sensor names like "objects" often appear in topic names). Shared role names like "autopilot" are dropped
+  std::map<std::string, cm::CarlaActorInfo::_id_type> station_actor_ids;
+  std::set<std::string> shared_role_names;
+  for (const auto& actor : msg->actors) {
+    if (actor.parent_id != 0 || actor.type.rfind("sensor.", 0) == 0 || actor.rolename.empty() || actor.rolename == "None") {
+      continue;
+    }
+    if (!station_actor_ids.emplace(actor.rolename, actor.id).second) shared_role_names.insert(actor.rolename);
+  }
+  for (const std::string& role_name : shared_role_names) station_actor_ids.erase(role_name);
+  station_actor_ids_ = std::move(station_actor_ids);
+
+  // update the ids of configured actors, e.g. roadside units (no vehicle_info) or respawned actors
+  for (const auto& [role_name, actor_id] : station_actor_ids_) {
+    if (!is_configured_actor(role_name) || ego_id_map_[role_name] == actor_id) continue;
+    ego_id_map_[role_name] = actor_id;
+    ROS_LOG_STREAM(INFO, "Resolved CARLA id " << actor_id << " for configured actor '" << role_name << "' from the actor list");
+  }
+
   // actors that send CAMs (CARLA id -> name): all cam_actors_, and the vehicles selected via cam_penetration_rate below
   std::map<dom::Object::_id_type, std::string> cam_senders;
   // vehicles on the map: cam_actors_ count towards cam_penetration_rate, all others are candidates (name, id)
@@ -391,18 +418,6 @@ void CarlaConverter::actorListCallback(const cm::CarlaActorList::ConstSharedPtr 
 
   for (const auto& actor : msg->actors) {
     const bool is_cam_actor = cam_actors_.count(actor.rolename) > 0;
-
-    // fill CPM station IDs also for RSU units via the carla actor_list
-    const bool is_configured_actor =
-        std::find(object_list_actors_.begin(), object_list_actors_.end(), actor.rolename) != object_list_actors_.end() ||
-        std::find(cpm_actors_.begin(), cpm_actors_.end(), actor.rolename) != cpm_actors_.end() ||
-        std::find(ego_data_actors_.begin(), ego_data_actors_.end(), actor.rolename) != ego_data_actors_.end() || is_cam_actor;
-    if (is_configured_actor && ego_id_map_[actor.rolename] == 0) {
-      ego_id_map_[actor.rolename] = actor.id;
-      ROS_LOG_STREAM(INFO, "Resolved CARLA id " << actor.id << " for configured actor '" << actor.rolename << "' (type '"
-                                                << actor.type << "') from the actor list");
-    }
-
     if (is_cam_actor) cam_senders[actor.id] = actor.rolename;
 
     if (actor.type.rfind("vehicle.", 0) != 0) continue;
@@ -412,7 +427,8 @@ void CarlaConverter::actorListCallback(const cm::CarlaActorList::ConstSharedPtr 
     } else {
       // configured actors (e.g. ego_data_actors) keep their name, others get the id appended, as role names of
       // e.g. traffic vehicles are not unique
-      candidates.emplace_back(is_configured_actor ? actor.rolename : actor.rolename + "_" + std::to_string(actor.id), actor.id);
+      candidates.emplace_back(
+          is_configured_actor(actor.rolename) ? actor.rolename : actor.rolename + "_" + std::to_string(actor.id), actor.id);
     }
   }
 
@@ -848,17 +864,14 @@ void CarlaConverter::customObjectsCallback(const dom::ObjectArray::ConstSharedPt
 }
 
 uint32_t CarlaConverter::resolveDynamicStationId(const pi::ObjectList& msg, const std::string& topic_name) {
-  // deterministic id derived from topic name, whenever message carries no usable identity.
-  const uint32_t fallback_station_id = static_cast<uint32_t>(std::hash<std::string>{}(topic_name)) | 0x80000000U;
+  // empty lists have no sensor id, so keep the topic's last station id
+  const auto last_station_id = dynamic_station_id_map_.find(topic_name);
+  if (msg.objects.empty() && last_station_id != dynamic_station_id_map_.end()) return last_station_id->second;
 
-  auto station_id_it = dynamic_station_id_map_.find(topic_name);
-  if (station_id_it != dynamic_station_id_map_.end()) return station_id_it->second;
+  std::optional<uint32_t> station_id;
+  std::string source;
 
-  if (msg.objects.empty()) return fallback_station_id;
-
-  // openads_etsi_its_conversion's inverse conversion writes a CPM's station id into sensor_id (cpm2objectlist), so
-  // reading it back out here is that exact inverse and preserves the station identity across a
-  // relayed object list.
+  // 1. common sensor_id of the objects, set by cpm2objectlist, so relayed CPMs keep their sender
   uint64_t sensor_id = 0;
   for (const pi::Object& object : msg.objects) {
     if (object.state.sensor_id.empty() || object.state.sensor_id[0] == 0 ||
@@ -869,17 +882,43 @@ uint32_t CarlaConverter::resolveDynamicStationId(const pi::ObjectList& msg, cons
     }
     sensor_id = object.state.sensor_id[0];
   }
+  if (sensor_id != 0) {
+    station_id = static_cast<uint32_t>(sensor_id);
+    source = "taken from the objects' sensor id";
+  }
 
-  const uint32_t station_id = (sensor_id == 0) ? fallback_station_id : static_cast<uint32_t>(sensor_id);
-  dynamic_station_id_map_[topic_name] = station_id;
+  // 2. CARLA id of the only actor named in the topic, e.g. ego_vehicle in ~/ego_vehicle/ideal_objects
+  if (!station_id.has_value()) {
+    std::optional<cm::CarlaActorInfo::_id_type> actor_id;
+    std::string role_name;
+    bool is_unique = true;
+    std::stringstream topic_name_ss(topic_name);
+    std::string segment;
+    while (std::getline(topic_name_ss, segment, '/')) {
+      const auto station_actor_id = station_actor_ids_.find(segment);
+      if (station_actor_id == station_actor_ids_.end()) continue;
+      if (actor_id.has_value() && *actor_id != station_actor_id->second) is_unique = false;
+      actor_id = station_actor_id->second;
+      role_name = segment;
+    }
+    if (actor_id.has_value() && is_unique) {
+      station_id = *actor_id;
+      source = "CARLA id of the actor '" + role_name + "' in the topic name";
+    }
+  }
 
-  ROS_LOG_STREAM(INFO,
-                 "Using station id " << station_id << " for CPMs from '" << topic_name << "' ("
-                                     << (station_id == fallback_station_id ? "derived from the topic name, objects carry no "
-                                                                             "consistent sensor id"
-                                                                           : "taken from the objects' sensor id")
-                                     << ")");
-  return station_id;
+  // 3. hash of the topic name
+  if (!station_id.has_value()) {
+    station_id = static_cast<uint32_t>(std::hash<std::string>{}(topic_name)) | 0x80000000U;
+    source = "derived from the topic name, as neither the objects' sensor id nor the topic name identify a station";
+  }
+
+  // resolved per message to follow the actor list (e.g. respawns), but only changes are logged
+  if (last_station_id == dynamic_station_id_map_.end() || last_station_id->second != *station_id) {
+    dynamic_station_id_map_[topic_name] = *station_id;
+    ROS_LOG_STREAM(INFO, "Using station id " << *station_id << " for CPMs from '" << topic_name << "' (" << source << ")");
+  }
+  return *station_id;
 }
 
 void CarlaConverter::dynamicObjectListCpmCallback(const pi::ObjectList::ConstSharedPtr msg, std::string topic_name) {
