@@ -6,9 +6,14 @@
 #include <tf2_ros/buffer.h>
 #include <tf2_ros/static_transform_broadcaster.h>
 #include <tf2_ros/transform_listener.h>
+#include <GeographicLib/UTMUPS.hpp>
+#include <algorithm>
 #include <chrono>
+#include <functional>
+#include <limits>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -17,18 +22,25 @@
 
 #include <derived_object_msgs/msg/object_array.hpp>
 #include <geometry_msgs/msg/accel.hpp>
+#include <geometry_msgs/msg/pose.hpp>
+#include <geometry_msgs/msg/vector3.hpp>
 #include <nav_msgs/msg/odometry.hpp>
 #include <sensor_msgs/msg/imu.hpp>
-#include <sensor_msgs/msg/nav_sat_fix.hpp>
 #include <shape_msgs/msg/solid_primitive.hpp>
+#include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
 #include <tf2_perception_msgs/tf2_perception_msgs.hpp>
 
+#include <carla_msgs/msg/carla_actor_list.hpp>
 #include <carla_msgs/msg/carla_ego_vehicle_info.hpp>
 #include <carla_msgs/msg/carla_ego_vehicle_status.hpp>
 #include <carla_msgs/msg/carla_traffic_light_info_list.hpp>
 #include <carla_msgs/msg/carla_traffic_light_status_list.hpp>
 #include <carla_msgs/msg/carla_world_info.hpp>
+#include <etsi_its_cam_msgs/msg/cam.hpp>
+#include <etsi_its_cpm_ts_msgs/msg/collective_perception_message.hpp>
+#include <openads_etsi_its_conversion/conversion.hpp>
 #include <perception_msgs_utils/object_access.hpp>
+#include <std_msgs/msg/header.hpp>
 #include <std_msgs/msg/string.hpp>
 
 #define ROS_LOG_STREAM(level, ...) RCLCPP_##level##_STREAM(this->get_logger(), __VA_ARGS__)
@@ -42,6 +54,8 @@ namespace ssm = sensor_msgs::msg;
 
 namespace cm = carla_msgs::msg;
 namespace oa = perception_msgs::object_access;
+namespace etsi_cam = etsi_its_cam_msgs::msg;
+namespace etsi_cpm = etsi_its_cpm_ts_msgs::msg;
 namespace stm = std_msgs::msg;
 
 template <typename T>
@@ -110,17 +124,58 @@ class CarlaConverter : public rclcpp::Node {
 
   /**
    * @brief Periodically scans all active topics and subscribes to any new
-   *        CARLA ObjectArray topics not yet covered by a static subscription
+   *        CARLA ObjectArray topics not yet covered by a static subscription and, if
+   *        cpm_topic_pattern is set, any perception_msgs ObjectList topic matching
+   *        that pattern, except ~/<actor_name>/object_list of cpm_actors
    */
   void subscribeCustomTopics();
 
   /**
-   * @brief Stores the latest GNSS fix for the given actor
+   * @brief Subscribes the odometry/vehicle_status/vehicle_info/imu topics of the given actor from
+   *        ego_data_actors and sets up its ego_data publisher
    *
-   * @param msg incoming NavSatFix message
    * @param actor_name name of the CARLA actor
    */
-  void gnssCallback(const ssm::NavSatFix::ConstSharedPtr msg, std::string actor_name);
+  void setupEgoDataActor(const std::string& actor_name);
+
+  /**
+   * @brief Stores the CARLA ids of the actors that can be ITS stations and selects the actors that send CAMs
+   *        (cam_actors plus further vehicles up to cam_penetration_rate)
+   *
+   * @param msg incoming CarlaActorList message
+   */
+  void actorListCallback(const cm::CarlaActorList::ConstSharedPtr msg);
+
+  /**
+   * @brief Fills EgoData from the given kinematic state, shared by the EgoData output of ego_data_actors and the CAM
+   *        output. The steering angle is left unset.
+   *
+   * @param header header (frame/stamp) of the source message
+   * @param pose pose of the actor, with the position at the bottom of vehicles as in CARLA
+   * @param velocity_linear linear velocity of the actor (actor frame)
+   * @param yaw_rate yaw rate of the actor
+   * @param acceleration_linear linear acceleration of the actor (actor frame)
+   * @param vehicle_id CARLA actor id
+   * @param shape bounding box of the actor
+   * @param classification perception_msgs classification type of the actor
+   * @return filled EgoData
+   */
+  pi::EgoData buildEgoData(const std_msgs::msg::Header& header,
+                           const gm::Pose& pose,
+                           const gm::Vector3& velocity_linear,
+                           double yaw_rate,
+                           const gm::Vector3& acceleration_linear,
+                           pi::EgoData::_vehicle_id_type vehicle_id,
+                           const sm::SolidPrimitive& shape,
+                           uint8_t classification) const;
+
+  /**
+   * @brief Converts the state of an actor from /carla/objects to a CAM and publishes it
+   *
+   * @param actor_name name to publish the CAM under
+   * @param object the actor's entry in /carla/objects
+   */
+  void publishCam(const std::string& actor_name, const dom::Object& object);
 
   /**
    * @brief Stores the latest IMU linear acceleration for the given actor
@@ -147,7 +202,7 @@ class CarlaConverter : public rclcpp::Node {
   void vehicleInfoCallback(const cm::CarlaEgoVehicleInfo::ConstSharedPtr msg, std::string actor_name);
 
   /**
-   * @brief Converts odometry to EgoData and publishes it; also attempts CAM conversion
+   * @brief Converts odometry to EgoData and publishes it
    *
    * @param msg incoming Odometry message
    * @param actor_name name of the CARLA actor
@@ -155,11 +210,21 @@ class CarlaConverter : public rclcpp::Node {
   void odometryCallback(const nm::Odometry::ConstSharedPtr msg, std::string actor_name);
 
   /**
-   * @brief Converts the global CARLA object array and publishes per-actor transformed object lists
+   * @brief Converts the global CARLA object array and publishes per-actor transformed object lists, as well as the
+   *        CAMs of cam_actors and vehicles selected via cam_penetration_rate
    *
    * @param msg incoming ObjectArray message
    */
   void objectsCallback(const dom::ObjectArray::ConstSharedPtr msg);
+
+  /**
+   * @brief Converts a cpm_actor's own ideal object sensor ObjectArray (/carla/<actor_name>/<cpm_objects_topic>)
+   *        to CPM and publishes it.
+   *
+   * @param msg incoming ObjectArray message
+   * @param actor_name name of the CARLA actor
+   */
+  void cpmObjectsCallback(const dom::ObjectArray::ConstSharedPtr msg, std::string actor_name);
 
   /**
    * @brief Converts a custom ObjectArray topic and publishes the result, optionally transformed
@@ -168,6 +233,15 @@ class CarlaConverter : public rclcpp::Node {
    * @param topic_name source topic name (without the /carla/ prefix)
    */
   void customObjectsCallback(const dom::ObjectArray::ConstSharedPtr msg, std::string topic_name);
+
+  /**
+   * @brief Converts a dynamically discovered ObjectList topic (matching cpm_topic_pattern) to
+   *        a CPM and publishes it
+   *
+   * @param msg incoming ObjectList message
+   * @param topic_name source topic name
+   */
+  void dynamicObjectListCpmCallback(const pi::ObjectList::ConstSharedPtr msg, std::string topic_name);
 
   /**
    * @brief Builds the internal traffic light object list from static CARLA traffic light info
@@ -203,14 +277,52 @@ class CarlaConverter : public rclcpp::Node {
    */
   pi::ObjectList convertObjectArray(const dom::ObjectArray::ConstSharedPtr msg);
 
-  // TODO(ika): open-source etsi conversion
-  // /**
-  //  * @brief Converts an EgoData message to an ETSI CAM message using the UTM transform
-  //  *
-  //  * @param msg EgoData to convert
-  //  * @return converted CAM message
-  //  */
-  // etsi_cam::CAM convertEgoDataCam(const pi::EgoData msg);
+  /**
+   * @brief Converts an EgoData message to an ETSI CAM message using the UTM transform
+   *
+   * @param msg EgoData to convert
+   * @return converted CAM message
+   * @throws std::runtime_error if no UTM frame is found for the EgoData frame
+   */
+  etsi_cam::CAM convertEgoDataCam(const pi::EgoData msg);
+
+  /**
+   * @brief Converts an ObjectList message to an ETSI CPM message using the UTM transform. Roadside units and other
+   *        actors that are no vehicles send an originating RSU container, all others a vehicle container
+   *
+   * @param msg ObjectList to convert
+   * @param station_id ETSI station id to report the CPM under
+   * @return converted CollectivePerceptionMessage
+   */
+  etsi_cpm::CollectivePerceptionMessage convertObjectListCpm(const pi::ObjectList& msg, uint32_t station_id);
+
+  /**
+   * @brief Resolves the UTM zone/hemisphere to convert the given frame into, shared by both the CAM
+   *        and CPM conversion paths. Anchors the frame in WGS84 via its closest "utm_<zone><N|S>"
+   *        ancestor in the TF tree and returns the zone natural to the frame's own position, which
+   *        is the zone etsi_its_msgs derives from the reference position it stores
+   *
+   * @param frame_id source TF frame
+   * @param stamp source message stamp
+   * @param zone output UTM zone number
+   * @param is_northp output UTM hemisphere flag
+   * @return whether a usable UTM zone was found
+   */
+  bool resolveUtmZone(const std::string& frame_id, const rclcpp::Time& stamp, int& zone, bool& is_northp);
+
+  /**
+   * @brief Resolves the station id for CPMs from a topic matching cpm_topic_pattern
+   *
+   * Tried in this order:
+   * 1. the objects' common sensor_id, which cpm2objectlist sets, so relayed CPMs keep their sender
+   * 2. the CARLA id of the actor named in the topic, e.g. ego_vehicle in ~/ego_vehicle/ideal_objects
+   * 3. a hash of the topic name
+   *
+   * @param msg incoming ObjectList
+   * @param topic_name source topic name
+   * @return station id to report the CPM under
+   */
+  uint32_t resolveDynamicStationId(const pi::ObjectList& msg, const std::string& topic_name);
 
   /**
    * @brief Transforms an ObjectList into the target TF frame, falling back to parent frames
@@ -239,19 +351,29 @@ class CarlaConverter : public rclcpp::Node {
   rclcpp::TimerBase::SharedPtr timer_;
   rclcpp::TimerBase::SharedPtr timer_traffic_lights_;
   rclcpp::Time last_cam_msg_;
+  rclcpp::Time last_cpm_msg_;
 
   // subscriber and publisher
   Subscriber<dom::ObjectArray> sub_objects_;
+  Subscriber<cm::CarlaActorList> sub_actor_list_;
   Subscriber<cm::CarlaTrafficLightInfoList> sub_traffic_light_info_;
   Subscriber<cm::CarlaTrafficLightStatusList> sub_traffic_light_status_;
   Subscriber<cm::CarlaWorldInfo> sub_world_info_;
 
-  std::map<std::string, Subscriber<ssm::NavSatFix>> sub_gnss_map_;
   std::map<std::string, Subscriber<ssm::Imu>> sub_imu_map_;
   std::map<std::string, Subscriber<nm::Odometry>> sub_odometry_map_;
   std::map<std::string, Subscriber<cm::CarlaEgoVehicleStatus>> sub_vehicle_status_map_;
   std::map<std::string, Subscriber<cm::CarlaEgoVehicleInfo>> sub_vehicle_info_map_;
   std::map<std::string, Subscriber<dom::ObjectArray>> sub_custom_objects_map_;
+  std::map<std::string, Subscriber<dom::ObjectArray>> sub_cpm_objects_map_;
+  std::map<std::string, Subscriber<pi::ObjectList>> sub_dynamic_cpm_map_;
+
+  // last station id per topic matching cpm_topic_pattern
+  std::map<std::string, uint32_t> dynamic_station_id_map_;
+  // CARLA id per role name of the actors that can be ITS stations, from the latest actor list
+  std::map<std::string, cm::CarlaActorInfo::_id_type> station_actor_ids_;
+  // CARLA type per id of the actors that can be ITS stations, from the latest actor list
+  std::map<cm::CarlaActorInfo::_id_type, std::string> station_actor_types_;
 
   Publisher<pi::ObjectList> pub_objects_carla_map_;
   Publisher<pi::ObjectList> pub_traffic_lights_carla_map_;
@@ -259,14 +381,24 @@ class CarlaConverter : public rclcpp::Node {
 
   std::map<std::string, Publisher<pi::ObjectList>> pub_objects_map_;
   std::map<std::string, Publisher<pi::EgoData>> pub_ego_data_map_;
+  std::map<std::string, Publisher<etsi_cam::CAM>> pub_etsi_cam_map_;
   std::map<std::string, Publisher<pi::ObjectList>> pub_custom_objects_map_;
+  std::map<std::string, Publisher<etsi_cpm::CollectivePerceptionMessage>> pub_etsi_cpm_map_;
+  std::map<std::string, Publisher<etsi_cpm::CollectivePerceptionMessage>> pub_dynamic_cpm_map_;
 
   // ros parameters
   std::string carla_fixed_frame_id_ = "carla_map";
   std::string ego_data_actors_string_ = "ego_vehicle";
+  std::string cam_actors_string_ = "ego_vehicle";
   std::string object_list_actors_string_ = "ego_vehicle";
+  std::string cpm_actors_string_;
   std::vector<std::string> ego_data_actors_;
+  std::set<std::string> cam_actors_;
   std::vector<std::string> object_list_actors_;
+  std::vector<std::string> cpm_actors_;
+  std::string cpm_objects_topic_ = "v2x_objectlist";
+  std::string cpm_topic_pattern_;
+  std::optional<std::regex> cpm_topic_regex_;  // compiled cpm_topic_pattern, empty if not set
   double pos_variances_ = 0.0;
   double vel_variances_ = 0.0;
   double acc_variances_ = 0.0;
@@ -276,6 +408,7 @@ class CarlaConverter : public rclcpp::Node {
   double standstill_threshold_ = 0.01;
   bool enable_traffic_lights_ = false;
   double traffic_light_frequency_ = 10.0;
+  double cam_penetration_rate_ = -1.0;
 
   // ego information
   std::map<std::string, cm::CarlaEgoVehicleInfo::_id_type> ego_id_map_;
@@ -283,15 +416,18 @@ class CarlaConverter : public rclcpp::Node {
   std::map<std::string, double> ego_steering_angle_max_map_;
   std::map<std::string, gm::Accel> ego_acceleration_map_;
   std::map<std::string, sm::SolidPrimitive> ego_shape_map_;
-  std::map<std::string, ssm::NavSatFix> ego_gnss_map_;
+  std::map<std::string, uint8_t> ego_classification_map_;
 
-  pi::EgoData msg_ego_data_;
+  // actors that send CAMs (CARLA id -> name to publish under): cam_actors and vehicles selected via cam_penetration_rate
+  std::map<dom::Object::_id_type, std::string> cam_senders_;
+  // vehicles currently selected via cam_penetration_rate
+  std::set<std::string> cam_penetration_actors_;
+
   pi::ObjectList::SharedPtr msg_traffic_lights_;
 
   // set flags
   std::map<std::string, bool> ego_shape_set_map_;
   std::map<std::string, bool> ego_status_set_map_;
-  std::map<std::string, bool> ego_gnss_set_map_;
   std::map<std::string, bool> ego_info_set_map_;
 };
 

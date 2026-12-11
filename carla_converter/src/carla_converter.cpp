@@ -8,9 +8,49 @@ namespace carla_converter {
 namespace {
 
 const std::string kCarlaObjectsTopic = "/carla/objects";
+const std::string kCarlaActorListTopic = "/carla/actor_list";
 const std::string kCarlaTrafficLightsInfoTopic = "/carla/traffic_lights/info";
 const std::string kCarlaTrafficLightsStatusTopic = "/carla/traffic_lights/status";
 const std::string kCarlaWorldInfoTopic = "/carla/world_info";
+
+/**
+ * @brief Rotates a vector from the map frame into the frame of an actor with the given orientation,
+ *        as the CARLA ROS bridge does for the odometry twist
+ *
+ * @param vector vector in the map frame
+ * @param orientation orientation of the actor in the map frame
+ * @return vector in the actor frame
+ */
+gm::Vector3 rotateIntoActorFrame(const gm::Vector3& vector, const gm::Quaternion& orientation) {
+  tf2::Quaternion quat_tf;
+  tf2::fromMsg(orientation, quat_tf);
+  tf2::Vector3 vector_tf;
+  tf2::fromMsg(vector, vector_tf);
+  return tf2::toMsg(tf2::quatRotate(quat_tf.inverse(), vector_tf));
+}
+
+/**
+ * @brief Converts a CARLA object classification to a perception_msgs object classification
+ *
+ * @param classification_carla classification of a derived_object_msgs Object
+ * @return matching perception_msgs classification type, or unclassified if unsupported
+ */
+uint8_t convertClassification(const uint8_t classification_carla) {
+  switch (classification_carla) {
+    case dom::Object::CLASSIFICATION_PEDESTRIAN:
+      return pi::ObjectClassification::PEDESTRIAN;
+    case dom::Object::CLASSIFICATION_BIKE:
+      return pi::ObjectClassification::BICYCLE;
+    case dom::Object::CLASSIFICATION_MOTORCYCLE:
+      return pi::ObjectClassification::MOTORCYCLE;
+    case dom::Object::CLASSIFICATION_CAR:
+      return pi::ObjectClassification::CAR;
+    case dom::Object::CLASSIFICATION_TRUCK:
+      return pi::ObjectClassification::UTILITY;
+    default:
+      return pi::ObjectClassification::UNCLASSIFIED;
+  }
+}
 
 }  // namespace
 
@@ -18,8 +58,26 @@ CarlaConverter::CarlaConverter() : Node("carla_converter") {
   // declare and load parameters
   this->declareAndLoadParameter("ego_data_actors", ego_data_actors_string_,
                                 "Comma-separated list of actor names to publish ego data for", false, false, true);
+  this->declareAndLoadParameter("cam_actors", cam_actors_string_,
+                                "Comma-separated list of actor names to publish CAM messages for, independent of "
+                                "ego_data_actors. Leave empty to publish no CAMs for configured actors.",
+                                false, false, true);
   this->declareAndLoadParameter("object_list_actors", object_list_actors_string_,
                                 "Comma-separated list of actor names to publish object lists for", false, false, true);
+  this->declareAndLoadParameter("cpm_actors", cpm_actors_string_,
+                                "Comma-separated subset of object_list_actors to publish CPM messages. Each actor's CPM is "
+                                "sourced from its own ideal object sensor topic (/carla/<actor_name>/<cpm_objects_topic>). "
+                                "Use cpm_topic_pattern instead if an actor has no such topic but publishes a custom "
+                                "object list.",
+                                false, false, true);
+  this->declareAndLoadParameter("cpm_objects_topic", cpm_objects_topic_,
+                                "Name of the ideal object sensor topic that cpm_actors source their CPMs from "
+                                "(/carla/<actor_name>/<cpm_objects_topic>)",
+                                false, false, true);
+  this->declareAndLoadParameter("cpm_topic_pattern", cpm_topic_pattern_,
+                                "Regex matched against discovered perception_msgs/ObjectList topics; matching topics get an "
+                                "additional CPM conversion and publisher, except ~/<actor_name>/object_list of cpm_actors.",
+                                false, false, true);
   this->declareAndLoadParameter("pos_variances", pos_variances_, "Position variance [m^2]", true, false, false);
   this->declareAndLoadParameter("vel_variances", vel_variances_, "Velocity variance [m^2/s^2]", true, false, false);
   this->declareAndLoadParameter("acc_variances", acc_variances_, "Acceleration variance [m^2/s^4]", true, false, false);
@@ -35,6 +93,11 @@ CarlaConverter::CarlaConverter() : Node("carla_converter") {
   this->declareAndLoadParameter("traffic_light_frequency", traffic_light_frequency_,
                                 "Publishing frequency for traffic lights [Hz]", false, false, true);
   this->declareAndLoadParameter("carla_fixed_frame_id", carla_fixed_frame_id_, "Fixed frame ID used for the CARLA map");
+  this->declareAndLoadParameter("cam_penetration_rate", cam_penetration_rate_,
+                                "Percentage of all vehicles on the map that send CAM messages. Vehicles from cam_actors "
+                                "count towards it and always send CAMs. Further vehicles are selected up to the nearest "
+                                "number of vehicles. -1 disables it.",
+                                true, false, false, -1.0, 100.0);
 
   this->setup();
 }
@@ -142,37 +205,47 @@ void CarlaConverter::setup() {
     actor_name.erase(std::remove_if(actor_name.begin(), actor_name.end(), isspace), actor_name.end());
     ego_data_actors_.push_back(actor_name);
   }
+  std::stringstream cam_actors_ss(cam_actors_string_);
+  while (std::getline(cam_actors_ss, actor_name, ',')) {
+    actor_name.erase(std::remove_if(actor_name.begin(), actor_name.end(), isspace), actor_name.end());
+    if (!actor_name.empty()) cam_actors_.insert(actor_name);
+  }
   std::stringstream object_list_actors_ss(object_list_actors_string_);
   while (std::getline(object_list_actors_ss, actor_name, ',')) {
     actor_name.erase(std::remove_if(actor_name.begin(), actor_name.end(), isspace), actor_name.end());
     object_list_actors_.push_back(actor_name);
   }
+  std::stringstream cpm_actors_ss(cpm_actors_string_);
+  while (std::getline(cpm_actors_ss, actor_name, ',')) {
+    actor_name.erase(std::remove_if(actor_name.begin(), actor_name.end(), isspace), actor_name.end());
+    if (actor_name.empty()) continue;
+    if (std::find(object_list_actors_.begin(), object_list_actors_.end(), actor_name) == object_list_actors_.end()) {
+      RCLCPP_WARN(this->get_logger(), "cpm_actors entry '%s' is not in object_list_actors, ignoring it", actor_name.c_str());
+      continue;
+    }
+    cpm_actors_.push_back(actor_name);
+  }
+
+  // compile cpm_topic_pattern once, so that an invalid regex fails at startup
+  if (!cpm_topic_pattern_.empty()) {
+    try {
+      cpm_topic_regex_.emplace(cpm_topic_pattern_);
+    } catch (const std::regex_error& e) {
+      RCLCPP_FATAL(this->get_logger(), "Invalid cpm_topic_pattern '%s': %s, exiting", cpm_topic_pattern_.c_str(), e.what());
+      exit(EXIT_FAILURE);
+    }
+  }
 
   // setup callback functions
-  auto odometryArgCallback = [this](const std::string& actor_name) {
-    return
-        [this, actor_name](const nm::Odometry::ConstSharedPtr msg) -> void { CarlaConverter::odometryCallback(msg, actor_name); };
-  };
-
-  auto vehicleStatusArgCallback = [this](const std::string& actor_name) {
-    return [this, actor_name](const cm::CarlaEgoVehicleStatus::ConstSharedPtr msg) -> void {
-      CarlaConverter::vehicleStatusCallback(msg, actor_name);
-    };
-  };
-
   auto vehicleInfoArgCallback = [this](const std::string& actor_name) {
     return [this, actor_name](const cm::CarlaEgoVehicleInfo::ConstSharedPtr msg) -> void {
       CarlaConverter::vehicleInfoCallback(msg, actor_name);
     };
   };
-
-  auto gnssArgCallback = [this](const std::string& actor_name) {
-    return
-        [this, actor_name](const ssm::NavSatFix::ConstSharedPtr msg) -> void { CarlaConverter::gnssCallback(msg, actor_name); };
-  };
-
-  auto imuArgCallback = [this](const std::string& actor_name) {
-    return [this, actor_name](const ssm::Imu::ConstSharedPtr msg) -> void { CarlaConverter::imuCallback(msg, actor_name); };
+  auto cpmObjectsArgCallback = [this](const std::string& actor_name) {
+    return [this, actor_name](const dom::ObjectArray::ConstSharedPtr msg) -> void {
+      CarlaConverter::cpmObjectsCallback(msg, actor_name);
+    };
   };
 
   // setup tf2 buffer
@@ -191,6 +264,11 @@ void CarlaConverter::setup() {
   pub_objects_carla_map_ = this->create_publisher<pi::ObjectList>("~/object_list", 1);
   RCLCPP_INFO(this->get_logger(), "Subscribed to '%s'", sub_objects_->get_topic_name());
   RCLCPP_INFO(this->get_logger(), "Publishing to '%s'", pub_objects_carla_map_->get_topic_name());
+
+  // resolves the CARLA ids of configured actors and determines the actors that send CAMs
+  sub_actor_list_ = this->create_subscription<cm::CarlaActorList>(
+      kCarlaActorListTopic, 1, std::bind(&CarlaConverter::actorListCallback, this, std::placeholders::_1));
+  RCLCPP_INFO(this->get_logger(), "Subscribed to '%s'", sub_actor_list_->get_topic_name());
 
   if (enable_traffic_lights_) {
     sub_traffic_light_info_ = this->create_subscription<cm::CarlaTrafficLightInfoList>(
@@ -213,35 +291,8 @@ void CarlaConverter::setup() {
   RCLCPP_INFO(this->get_logger(), "Subscribed to '%s'", sub_world_info_->get_topic_name());
   RCLCPP_INFO(this->get_logger(), "Publishing to '%s'", pub_map_info_->get_topic_name());
 
-  // setup subscriber and publisher depending on actor_name
-  for (std::string& actor_name : ego_data_actors_) {
-    Subscriber<nm::Odometry> sub_odometry =
-        this->create_subscription<nm::Odometry>("/carla/" + actor_name + "/odometry", 1, odometryArgCallback(actor_name));
-    Subscriber<cm::CarlaEgoVehicleStatus> sub_vehicle_status = this->create_subscription<cm::CarlaEgoVehicleStatus>(
-        "/carla/" + actor_name + "/vehicle_status", 1, vehicleStatusArgCallback(actor_name));
-    Subscriber<cm::CarlaEgoVehicleInfo> sub_vehicle_info = this->create_subscription<cm::CarlaEgoVehicleInfo>(
-        "/carla/" + actor_name + "/vehicle_info", qosLatching, vehicleInfoArgCallback(actor_name));
-    Subscriber<ssm::NavSatFix> sub_gnss =
-        this->create_subscription<ssm::NavSatFix>("/carla/" + actor_name + "/gnss", 1, gnssArgCallback(actor_name));
-    Subscriber<ssm::Imu> sub_imu =
-        this->create_subscription<ssm::Imu>("/carla/" + actor_name + "/imu", 1, imuArgCallback(actor_name));
-
-    // save subscriber in map with actor_name as key
-    sub_odometry_map_.insert({actor_name, sub_odometry});
-    sub_vehicle_status_map_.insert({actor_name, sub_vehicle_status});
-    sub_vehicle_info_map_.insert({actor_name, sub_vehicle_info});
-    sub_gnss_map_.insert({actor_name, sub_gnss});
-    sub_imu_map_.insert({actor_name, sub_imu});
-
-    // setup publisher depending on actor_name
-    Publisher<pi::EgoData> pub_ego_data = this->create_publisher<pi::EgoData>("~/" + actor_name + "/ego_data", 1);
-
-    // save publisher in map with actor_name as key
-    pub_ego_data_map_.insert({actor_name, pub_ego_data});
-
-    ROS_LOG_STREAM(
-        INFO, "Subscribed /carla state topics for actor " << actor_name << " and publishing ~/" << actor_name << "/ego_data");
-  }
+  // setup subscriber and publisher for the configured ego_data_actors_; CAMs are generated from /carla/objects
+  for (const std::string& name : ego_data_actors_) setupEgoDataActor(name);
 
   // setup object subscriber and publisher for object_list_actors_
   for (std::string& actor_name : object_list_actors_) {
@@ -260,12 +311,168 @@ void CarlaConverter::setup() {
 
     ROS_LOG_STREAM(
         INFO, "Subscribed /carla object topics for actor " << actor_name << " and publishing ~/" << actor_name << "/object_list");
+
+    // additionally setup a CPM publisher for actors configured as CPM sources, sourced from that
+    // actor's own ideal object sensor topic (/carla/<actor_name>/<cpm_objects_topic>).
+    // A custom object list topic matching cpm_topic_pattern is the other supported CPM source.
+    if (std::find(cpm_actors_.begin(), cpm_actors_.end(), actor_name) != cpm_actors_.end()) {
+      Publisher<etsi_cpm::CollectivePerceptionMessage> pub_cpm =
+          this->create_publisher<etsi_cpm::CollectivePerceptionMessage>("~/" + actor_name + "/cpm", 1);
+      pub_etsi_cpm_map_.insert({actor_name, pub_cpm});
+
+      Subscriber<dom::ObjectArray> sub_cpm_objects = this->create_subscription<dom::ObjectArray>(
+          "/carla/" + actor_name + "/" + cpm_objects_topic_, 1, cpmObjectsArgCallback(actor_name));
+      sub_cpm_objects_map_.insert({actor_name, sub_cpm_objects});
+
+      ROS_LOG_STREAM(INFO, "Publishing CPM for actor " << actor_name << " to ~/" << actor_name << "/cpm, sourced from '"
+                                                       << sub_cpm_objects->get_topic_name() << "'");
+    }
   }
 
   // create 1s timer to subscribe to custom topics
   timer_ = this->create_wall_timer(std::chrono::seconds(1), std::bind(&CarlaConverter::subscribeCustomTopics, this));
 
+  // init etsi msg timestamp
+  last_cam_msg_ = this->now();
+  last_cpm_msg_ = this->now();
+
   RCLCPP_INFO(this->get_logger(), "carla_converter running...");
+}
+
+void CarlaConverter::setupEgoDataActor(const std::string& actor_name) {
+  // skip if already set up (actor listed twice in ego_data_actors)
+  if (sub_odometry_map_.find(actor_name) != sub_odometry_map_.end()) return;
+
+  auto odometryArgCallback = [this](const std::string& actor_name) {
+    return
+        [this, actor_name](const nm::Odometry::ConstSharedPtr msg) -> void { CarlaConverter::odometryCallback(msg, actor_name); };
+  };
+  auto vehicleStatusArgCallback = [this](const std::string& actor_name) {
+    return [this, actor_name](const cm::CarlaEgoVehicleStatus::ConstSharedPtr msg) -> void {
+      CarlaConverter::vehicleStatusCallback(msg, actor_name);
+    };
+  };
+  auto vehicleInfoArgCallback = [this](const std::string& actor_name) {
+    return [this, actor_name](const cm::CarlaEgoVehicleInfo::ConstSharedPtr msg) -> void {
+      CarlaConverter::vehicleInfoCallback(msg, actor_name);
+    };
+  };
+  auto imuArgCallback = [this](const std::string& actor_name) {
+    return [this, actor_name](const ssm::Imu::ConstSharedPtr msg) -> void { CarlaConverter::imuCallback(msg, actor_name); };
+  };
+
+  rclcpp::QoS qosLatching = rclcpp::QoS(rclcpp::KeepLast(1));
+  qosLatching.transient_local();
+  qosLatching.reliable();
+
+  Subscriber<nm::Odometry> sub_odometry =
+      this->create_subscription<nm::Odometry>("/carla/" + actor_name + "/odometry", 1, odometryArgCallback(actor_name));
+  Subscriber<cm::CarlaEgoVehicleStatus> sub_vehicle_status = this->create_subscription<cm::CarlaEgoVehicleStatus>(
+      "/carla/" + actor_name + "/vehicle_status", 1, vehicleStatusArgCallback(actor_name));
+  Subscriber<cm::CarlaEgoVehicleInfo> sub_vehicle_info = this->create_subscription<cm::CarlaEgoVehicleInfo>(
+      "/carla/" + actor_name + "/vehicle_info", qosLatching, vehicleInfoArgCallback(actor_name));
+  Subscriber<ssm::Imu> sub_imu =
+      this->create_subscription<ssm::Imu>("/carla/" + actor_name + "/imu", 1, imuArgCallback(actor_name));
+
+  // save subscriber in map with actor_name as key
+  sub_odometry_map_.insert({actor_name, sub_odometry});
+  sub_vehicle_status_map_.insert({actor_name, sub_vehicle_status});
+  sub_vehicle_info_map_.insert({actor_name, sub_vehicle_info});
+  sub_imu_map_.insert({actor_name, sub_imu});
+
+  // setup ego_data publisher
+  Publisher<pi::EgoData> pub_ego_data = this->create_publisher<pi::EgoData>("~/" + actor_name + "/ego_data", 1);
+  pub_ego_data_map_.insert({actor_name, pub_ego_data});
+
+  ROS_LOG_STREAM(INFO,
+                 "Subscribed /carla state topics for actor " << actor_name << " and publishing ~/" << actor_name << "/ego_data");
+}
+
+void CarlaConverter::actorListCallback(const cm::CarlaActorList::ConstSharedPtr msg) {
+  const auto is_configured_actor = [this](const std::string& role_name) {
+    return std::find(object_list_actors_.begin(), object_list_actors_.end(), role_name) != object_list_actors_.end() ||
+           std::find(cpm_actors_.begin(), cpm_actors_.end(), role_name) != cpm_actors_.end() ||
+           std::find(ego_data_actors_.begin(), ego_data_actors_.end(), role_name) != ego_data_actors_.end() ||
+           cam_actors_.count(role_name) > 0;
+  };
+
+  // possible ITS stations: top-level actors except sensors, e.g. vehicles and roadside units
+  // (sensor names like "objects" often appear in topic names). Shared role names like "autopilot" are not looked up
+  std::map<std::string, cm::CarlaActorInfo::_id_type> station_actor_ids;
+  std::map<cm::CarlaActorInfo::_id_type, std::string> station_actor_types;
+  std::set<std::string> shared_role_names;
+  for (const auto& actor : msg->actors) {
+    if (actor.parent_id != 0 || actor.type.rfind("sensor.", 0) == 0) continue;
+    station_actor_types[actor.id] = actor.type;
+    if (actor.rolename.empty() || actor.rolename == "None") continue;
+    if (!station_actor_ids.emplace(actor.rolename, actor.id).second) shared_role_names.insert(actor.rolename);
+  }
+  for (const std::string& role_name : shared_role_names) station_actor_ids.erase(role_name);
+  station_actor_ids_ = std::move(station_actor_ids);
+  station_actor_types_ = std::move(station_actor_types);
+
+  // update the ids of configured actors, e.g. roadside units (no vehicle_info) or respawned actors
+  for (const auto& [role_name, actor_id] : station_actor_ids_) {
+    if (!is_configured_actor(role_name) || ego_id_map_[role_name] == actor_id) continue;
+    ego_id_map_[role_name] = actor_id;
+    ROS_LOG_STREAM(INFO, "Resolved CARLA id " << actor_id << " for configured actor '" << role_name << "' from the actor list");
+  }
+
+  // actors that send CAMs (CARLA id -> name): all cam_actors_, and the vehicles selected via cam_penetration_rate below
+  std::map<dom::Object::_id_type, std::string> cam_senders;
+  // vehicles on the map: cam_actors_ count towards cam_penetration_rate, all others are candidates (name, id)
+  size_t n_vehicles = 0;
+  size_t n_cam_actors = 0;
+  std::vector<std::pair<std::string, dom::Object::_id_type>> candidates;
+
+  for (const auto& actor : msg->actors) {
+    const bool is_cam_actor = cam_actors_.count(actor.rolename) > 0;
+    if (is_cam_actor) cam_senders[actor.id] = actor.rolename;
+
+    if (actor.type.rfind("vehicle.", 0) != 0) continue;
+    n_vehicles++;
+    if (is_cam_actor) {
+      n_cam_actors++;
+    } else {
+      // configured actors (e.g. ego_data_actors) keep their name, others get the id appended, as role names of
+      // e.g. traffic vehicles are not unique
+      candidates.emplace_back(
+          is_configured_actor(actor.rolename) ? actor.rolename : actor.rolename + "_" + std::to_string(actor.id), actor.id);
+    }
+  }
+
+  // -1 disables cam_penetration_rate
+  if (cam_penetration_rate_ < 0.0) {
+    cam_senders_ = std::move(cam_senders);
+    cam_penetration_actors_.clear();
+    return;
+  }
+
+  // cam_actors always send CAMs, even if they alone exceed the rate
+  const auto n_target = static_cast<size_t>(std::lround(cam_penetration_rate_ / 100.0 * static_cast<double>(n_vehicles)));
+  if (n_cam_actors > n_target) {
+    RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 60000,
+                         "cam_actors alone exceed cam_penetration_rate (%.1f %%): %zu of %zu vehicles send CAMs instead of %zu",
+                         cam_penetration_rate_, n_cam_actors, n_vehicles, n_target);
+  }
+
+  // select vehicles up to the nearest number of vehicles matching the rate; vehicles selected before
+  // come first, so that they do not switch CAMs on and off when the population changes
+  std::stable_partition(candidates.begin(), candidates.end(),
+                        [this](const auto& candidate) { return cam_penetration_actors_.count(candidate.first) > 0; });
+  std::set<std::string> selected;
+  for (const auto& [actor_name, actor_id] : candidates) {
+    if (n_cam_actors + selected.size() >= n_target) break;
+    cam_senders[actor_id] = actor_name;
+    selected.insert(actor_name);
+  }
+  cam_senders_ = std::move(cam_senders);
+
+  if (selected != cam_penetration_actors_) {
+    ROS_LOG_STREAM(INFO, n_cam_actors + selected.size() << " of " << n_vehicles << " vehicles send CAMs (cam_penetration_rate: "
+                                                        << cam_penetration_rate_ << " %)");
+    cam_penetration_actors_ = std::move(selected);
+  }
 }
 
 void CarlaConverter::subscribeCustomTopics() {
@@ -274,43 +481,86 @@ void CarlaConverter::subscribeCustomTopics() {
       CarlaConverter::customObjectsCallback(msg, topic_name);
     };
   };
+  auto dynamicCpmArgCallback = [this](const std::string& topic_name) {
+    return [this, topic_name](const pi::ObjectList::ConstSharedPtr msg) -> void {
+      CarlaConverter::dynamicObjectListCpmCallback(msg, topic_name);
+    };
+  };
   // iterate over all topics
   std::map<std::string, std::vector<std::string>> topics = this->get_topic_names_and_types();
   for (const auto& topic : topics) {
     std::string topic_name = topic.first;
     std::string topic_type = topic.second[0];
 
-    // skip if topic does not match type
-    if (topic_type != "derived_object_msgs/msg/ObjectArray") continue;
+    if (topic_type == "derived_object_msgs/msg/ObjectArray") {
+      // skip the global feed and the per-actor object sensors (/carla/<actor>/objects); other ObjectArrays
+      // such as /carla/<actor>/v2x_objectlist are converted to ~/<actor>/...
+      static const std::regex pattern_objects("/carla/.*\\/objects");
+      if (topic_name == kCarlaObjectsTopic || std::regex_match(topic_name, pattern_objects)) continue;
 
-    // skip if topic matches standard object topic pattern
-    std::regex pattern_objects("/carla/.*\\/objects");
-    if (topic_name == kCarlaObjectsTopic || std::regex_match(topic_name, pattern_objects)) continue;
+      // remove "/carla/"
+      size_t pos = topic_name.find("/carla/");
+      if (pos != std::string::npos) {
+        topic_name.erase(pos, 7);
+      }
 
-    // remove "/carla/"
-    size_t pos = topic_name.find("/carla/");
-    if (pos != std::string::npos) {
-      topic_name.erase(pos, 7);
+      // skip if topic is already subscribed
+      if (sub_custom_objects_map_.find(topic_name) != sub_custom_objects_map_.end()) continue;
+
+      Subscriber<dom::ObjectArray> sub_custom_objects =
+          this->create_subscription<dom::ObjectArray>("/carla/" + topic_name, 1, customObjectsArgCallback(topic_name));
+      sub_custom_objects_map_.insert({topic_name, sub_custom_objects});
+
+      Publisher<pi::ObjectList> pub_custom_objects = this->create_publisher<pi::ObjectList>("~/" + topic_name, 1);
+      pub_custom_objects_map_.insert({topic_name, pub_custom_objects});
+
+      ROS_LOG_STREAM(INFO, "Subscribed custom topic /carla/" << topic_name << " and publishing ~/" << topic_name);
+
+    } else if (topic_type == "perception_msgs/msg/ObjectList") {
+      // dynamic ObjectList -> CPM discovery is opt-in
+      if (!cpm_topic_regex_) continue;
+
+      // skip if topic is already subscribed
+      if (sub_dynamic_cpm_map_.find(topic_name) != sub_dynamic_cpm_map_.end()) continue;
+
+      // skip actors already converted to CPM directly via cpm_actors
+      bool is_own_cpm_topic = false;
+      for (const auto& entry : pub_etsi_cpm_map_) {
+        auto pub_objects_it = pub_objects_map_.find(entry.first);
+        if (pub_objects_it != pub_objects_map_.end() && pub_objects_it->second->get_topic_name() == topic_name) {
+          is_own_cpm_topic = true;
+          break;
+        }
+      }
+      if (is_own_cpm_topic) continue;
+
+      // match against the configured pattern
+      if (!std::regex_match(topic_name, *cpm_topic_regex_)) continue;
+
+      // derive the mirrored output topic name (.../object_list -> .../cpm, else append /cpm)
+      std::string cpm_topic_suffix = topic_name;
+      if (!cpm_topic_suffix.empty() && cpm_topic_suffix.front() == '/') cpm_topic_suffix.erase(0, 1);
+      const std::string object_list_suffix = "object_list";
+      if (cpm_topic_suffix.size() >= object_list_suffix.size() &&
+          cpm_topic_suffix.compare(cpm_topic_suffix.size() - object_list_suffix.size(), object_list_suffix.size(),
+                                   object_list_suffix) == 0) {
+        cpm_topic_suffix.replace(cpm_topic_suffix.size() - object_list_suffix.size(), object_list_suffix.size(), "cpm");
+      } else {
+        cpm_topic_suffix += "/cpm";
+      }
+
+      Subscriber<pi::ObjectList> sub_dynamic_cpm =
+          this->create_subscription<pi::ObjectList>(topic_name, 1, dynamicCpmArgCallback(topic_name));
+      sub_dynamic_cpm_map_.insert({topic_name, sub_dynamic_cpm});
+
+      Publisher<etsi_cpm::CollectivePerceptionMessage> pub_dynamic_cpm =
+          this->create_publisher<etsi_cpm::CollectivePerceptionMessage>("~/" + cpm_topic_suffix, 1);
+      pub_dynamic_cpm_map_.insert({topic_name, pub_dynamic_cpm});
+
+      ROS_LOG_STREAM(INFO, "Subscribed discovered ObjectList topic '"
+                               << topic_name << "' (matches cpm_topic_pattern) and publishing ~/" << cpm_topic_suffix);
     }
-
-    // skip if topic is already subscribed
-    if (sub_custom_objects_map_.find(topic_name) != sub_custom_objects_map_.end()) continue;
-
-    Subscriber<dom::ObjectArray> sub_custom_objects =
-        this->create_subscription<dom::ObjectArray>("/carla/" + topic_name, 1, customObjectsArgCallback(topic_name));
-    sub_custom_objects_map_.insert({topic_name, sub_custom_objects});
-
-    Publisher<pi::ObjectList> pub_custom_objects = this->create_publisher<pi::ObjectList>("~/" + topic_name, 1);
-    pub_custom_objects_map_.insert({topic_name, pub_custom_objects});
-
-    ROS_LOG_STREAM(INFO, "Subscribed custom topic /carla/" << topic_name << " and publishing ~/" << topic_name);
   }
-}
-
-void CarlaConverter::gnssCallback(const ssm::NavSatFix::ConstSharedPtr msg, std::string actor_name) {
-  // get gnss position from actor_name vehicle
-  ego_gnss_map_[actor_name] = *msg;
-  ego_gnss_set_map_[actor_name] = true;
 }
 
 void CarlaConverter::imuCallback(const ssm::Imu::ConstSharedPtr msg, std::string actor_name) {
@@ -439,75 +689,103 @@ void CarlaConverter::publishTrafficLights() {
 }
 
 void CarlaConverter::odometryCallback(const nm::Odometry::ConstSharedPtr msg, std::string actor_name) {
+  if (!ego_shape_set_map_[actor_name] || !ego_status_set_map_[actor_name]) return;
+
+  // twist and imu acceleration are defined in the child frame (no transformation needed)
+  pi::EgoData msg_ego_data = buildEgoData(msg->header, msg->pose.pose, msg->twist.twist.linear, msg->twist.twist.angular.z,
+                                          ego_acceleration_map_[actor_name].linear, ego_id_map_[actor_name],
+                                          ego_shape_map_[actor_name], ego_classification_map_[actor_name]);
+
+  // SteeringAngleMax is given in rad (contrary to the description in the documentation)
+  // https://github.com/carla-simulator/ros-bridge/blob/e9063d97ff5a724f76adbb1b852dc71da1dcfeec/carla_ros_bridge/src/carla_ros_bridge/ego_vehicle.py#L145C46-L145C81
+  oa::setSteeringAngleAck(msg_ego_data.state, -ego_steering_angle_map_[actor_name] * ego_steering_angle_max_map_[actor_name]);
+  oa::setContinuousStateCovarianceAt(msg_ego_data.state, pi::EGO::STEERING_ANGLE_ACK, pi::EGO::STEERING_ANGLE_ACK,
+                                     steering_angle_ack_variance_);
+
+  // publish ego_data in carla_map frame
+  pub_ego_data_map_[actor_name]->publish(msg_ego_data);
+}
+
+pi::EgoData CarlaConverter::buildEgoData(const std_msgs::msg::Header& header,
+                                         const gm::Pose& pose,
+                                         const gm::Vector3& velocity_linear,
+                                         double yaw_rate,
+                                         const gm::Vector3& acceleration_linear,
+                                         pi::EgoData::_vehicle_id_type vehicle_id,
+                                         const sm::SolidPrimitive& shape,
+                                         uint8_t classification) const {
   // map ego data from CARLA to the perception_msgs EgoData format
-  if (ego_shape_set_map_[actor_name] && ego_status_set_map_[actor_name]) {
-    msg_ego_data_.header = msg->header;
+  pi::EgoData msg_ego_data;
+  msg_ego_data.header = header;
 
-    // get euler angles
-    double roll = 0.0;
-    double pitch = 0.0;
-    double yaw = 0.0;
-    tf2::Quaternion quat_tf;
-    tf2::fromMsg(msg->pose.pose.orientation, quat_tf);
-    tf2::Matrix3x3 matrix(quat_tf);
-    matrix.getRPY(roll, pitch, yaw);
+  // fill state
+  oa::initializeState(msg_ego_data, pi::EGO::MODEL_ID);
+  msg_ego_data.state.header = msg_ego_data.header;
+  oa::setPose(msg_ego_data.state, pose);
+  // set z for vehicles to center, as for the object list
+  if (classification != pi::ObjectClassification::PEDESTRIAN) {
+    oa::setZ(msg_ego_data, pose.position.z + shape.dimensions[2] / 2.0);
+  }
 
-    // fill state
-    oa::initializeState(msg_ego_data_, pi::EGO::MODEL_ID);
-    msg_ego_data_.state.header = msg_ego_data_.header;
-    oa::setPose(msg_ego_data_.state, msg->pose.pose);
-    oa::setZ(msg_ego_data_, msg->pose.pose.position.z + ego_shape_map_[actor_name].dimensions[2] / 2.0);
+  oa::setYawRate(msg_ego_data.state, yaw_rate);
+  oa::setVelocity(msg_ego_data.state, velocity_linear);
+  oa::setAcceleration(msg_ego_data.state, acceleration_linear);
+  oa::setStandstill(msg_ego_data.state, std::sqrt(pow(velocity_linear.x, 2) + pow(velocity_linear.y, 2) +
+                                                  pow(velocity_linear.z, 2)) <= standstill_threshold_);
 
-    oa::setYawRate(msg_ego_data_.state,
-                   msg->twist.twist.angular.z);                     // twist is defined in child frame (no transformation needed)
-    oa::setVelocity(msg_ego_data_.state, msg->twist.twist.linear);  // twist is defined in child frame (no transformation needed)
-    oa::setAcceleration(msg_ego_data_.state, ego_acceleration_map_[actor_name].linear);
+  // reference point for object position
+  msg_ego_data.state.reference_point.value = pi::ObjectReferencePoint::GEOMETRIC_CENTER;
 
-    // SteeringAngleMax is given in rad (contrary to the description in the documentation)
-    // https://github.com/carla-simulator/ros-bridge/blob/e9063d97ff5a724f76adbb1b852dc71da1dcfeec/carla_ros_bridge/src/carla_ros_bridge/ego_vehicle.py#L145C46-L145C81
-    oa::setSteeringAngleAck(msg_ego_data_.state, -ego_steering_angle_map_[actor_name] * ego_steering_angle_max_map_[actor_name]);
-    oa::setStandstill(msg_ego_data_.state, std::sqrt(pow(msg->twist.twist.linear.x, 2) + pow(msg->twist.twist.linear.y, 2) +
-                                                     pow(msg->twist.twist.linear.z, 2)) <= standstill_threshold_);
+  // classification, which also gives the CAM its station type and, for vehicles, its reference position at the front
+  // of the vehicle
+  pi::ObjectClassification msg_classification;
+  msg_classification.type = classification;
+  msg_classification.probability = 1.0;  // always 1.0 as source is CARLA
+  msg_ego_data.state.classifications = {msg_classification};
 
-    // reference point for object position
-    msg_ego_data_.state.reference_point.value = pi::ObjectReferencePoint::GEOMETRIC_CENTER;
+  // fill variances
+  oa::setContinuousStateCovarianceAt(msg_ego_data.state, pi::EGO::X, pi::EGO::X, pos_variances_);
+  oa::setContinuousStateCovarianceAt(msg_ego_data.state, pi::EGO::Y, pi::EGO::Y, pos_variances_);
+  oa::setContinuousStateCovarianceAt(msg_ego_data.state, pi::EGO::Z, pi::EGO::Z, pos_variances_);
+  oa::setContinuousStateCovarianceAt(msg_ego_data.state, pi::EGO::VEL_LON, pi::EGO::VEL_LON, vel_variances_);
+  oa::setContinuousStateCovarianceAt(msg_ego_data.state, pi::EGO::VEL_LAT, pi::EGO::VEL_LAT, vel_variances_);
+  oa::setContinuousStateCovarianceAt(msg_ego_data.state, pi::EGO::ACC_LON, pi::EGO::ACC_LON, acc_variances_);
+  oa::setContinuousStateCovarianceAt(msg_ego_data.state, pi::EGO::ACC_LAT, pi::EGO::ACC_LAT, acc_variances_);
+  oa::setContinuousStateCovarianceAt(msg_ego_data.state, pi::EGO::ROLL, pi::EGO::ROLL, angle_variances_);
+  oa::setContinuousStateCovarianceAt(msg_ego_data.state, pi::EGO::PITCH, pi::EGO::PITCH, angle_variances_);
+  oa::setContinuousStateCovarianceAt(msg_ego_data.state, pi::EGO::YAW, pi::EGO::YAW, angle_variances_);
+  oa::setContinuousStateCovarianceAt(msg_ego_data.state, pi::EGO::YAW_RATE, pi::EGO::YAW_RATE, angle_rate_variances_);
 
-    // fill variances
-    oa::setContinuousStateCovarianceAt(msg_ego_data_.state, pi::EGO::X, pi::EGO::X, pos_variances_);
-    oa::setContinuousStateCovarianceAt(msg_ego_data_.state, pi::EGO::Y, pi::EGO::Y, pos_variances_);
-    oa::setContinuousStateCovarianceAt(msg_ego_data_.state, pi::EGO::Z, pi::EGO::Z, pos_variances_);
-    oa::setContinuousStateCovarianceAt(msg_ego_data_.state, pi::EGO::VEL_LON, pi::EGO::VEL_LON, vel_variances_);
-    oa::setContinuousStateCovarianceAt(msg_ego_data_.state, pi::EGO::VEL_LAT, pi::EGO::VEL_LAT, vel_variances_);
-    oa::setContinuousStateCovarianceAt(msg_ego_data_.state, pi::EGO::ACC_LON, pi::EGO::ACC_LON, acc_variances_);
-    oa::setContinuousStateCovarianceAt(msg_ego_data_.state, pi::EGO::ACC_LAT, pi::EGO::ACC_LAT, acc_variances_);
-    oa::setContinuousStateCovarianceAt(msg_ego_data_.state, pi::EGO::ROLL, pi::EGO::ROLL, angle_variances_);
-    oa::setContinuousStateCovarianceAt(msg_ego_data_.state, pi::EGO::PITCH, pi::EGO::PITCH, angle_variances_);
-    oa::setContinuousStateCovarianceAt(msg_ego_data_.state, pi::EGO::YAW, pi::EGO::YAW, angle_variances_);
-    oa::setContinuousStateCovarianceAt(msg_ego_data_.state, pi::EGO::YAW_RATE, pi::EGO::YAW_RATE, angle_rate_variances_);
-    oa::setContinuousStateCovarianceAt(msg_ego_data_.state, pi::EGO::STEERING_ANGLE_ACK, pi::EGO::STEERING_ANGLE_ACK,
-                                       steering_angle_ack_variance_);
+  // set vehicle id and dimensions
+  msg_ego_data.vehicle_id = vehicle_id;
+  msg_ego_data.length = shape.dimensions[0];
+  msg_ego_data.width = shape.dimensions[1];
+  msg_ego_data.height = shape.dimensions[2];
 
-    // set vehicle id and dimensions
-    msg_ego_data_.vehicle_id = ego_id_map_[actor_name];
-    msg_ego_data_.length = ego_shape_map_[actor_name].dimensions[0];
-    msg_ego_data_.width = ego_shape_map_[actor_name].dimensions[1];
-    msg_ego_data_.height = ego_shape_map_[actor_name].dimensions[2];
+  return msg_ego_data;
+}
 
-    // publish ego_data in carla_map frame
-    pub_ego_data_map_[actor_name]->publish(msg_ego_data_);
+void CarlaConverter::publishCam(const std::string& actor_name, const dom::Object& object) {
+  // unlike odometry, /carla/objects carries the linear twist and accel in the map frame, so rotate them into the actor
+  // frame expected for the longitudinal and lateral components
+  const pi::EgoData msg_ego_data =
+      buildEgoData(object.header, object.pose, rotateIntoActorFrame(object.twist.linear, object.pose.orientation),
+                   object.twist.angular.z, rotateIntoActorFrame(object.accel.linear, object.pose.orientation), object.id,
+                   object.shape, convertClassification(object.classification));
 
-    // TODO(ika): open-source etsi conversion
-    // // try to convert ego_data to CAM
-    // try {
-    //   etsi_cam::CAM msg_cam = convertEgoDataCam(msg_ego_data_);
-    //   pub_etsi_cam_map_[actor_name]->publish(msg_cam);
-    // } catch (const std::exception& e) {
-    //   if (this->now() - last_cam_msg_ > rclcpp::Duration(1, 0)) {
-    //     RCLCPP_WARN(this->get_logger(),
-    //                 "Skip EgoData to CAM conversion: %s (Make sure that utm frame exist and unix time is used!)", e.what());
-    //     last_cam_msg_ = this->now();
-    //   }
-    // }
+  Publisher<etsi_cam::CAM>& pub_etsi_cam = pub_etsi_cam_map_[actor_name];
+  if (!pub_etsi_cam) pub_etsi_cam = this->create_publisher<etsi_cam::CAM>("~/" + actor_name + "/etsi_cam", 1);
+
+  // try to convert ego_data to CAM
+  try {
+    etsi_cam::CAM msg_cam = convertEgoDataCam(msg_ego_data);
+    pub_etsi_cam->publish(msg_cam);
+  } catch (const std::exception& e) {
+    if (this->now() - last_cam_msg_ > rclcpp::Duration(1, 0)) {
+      RCLCPP_WARN(this->get_logger(),
+                  "Skip EgoData to CAM conversion: %s (Make sure that utm frame exist and unix time is used!)", e.what());
+      last_cam_msg_ = this->now();
+    }
   }
 }
 
@@ -516,6 +794,12 @@ void CarlaConverter::objectsCallback(const dom::ObjectArray::ConstSharedPtr msg)
 
   // publish object_list in carla_map frame
   pub_objects_carla_map_->publish(msg_object_list_);
+
+  // publish the CAMs of cam_actors and vehicles selected via cam_penetration_rate
+  for (const dom::Object& object : msg->objects) {
+    const auto cam_sender = cam_senders_.find(object.id);
+    if (cam_sender != cam_senders_.end()) publishCam(cam_sender->second, object);
+  }
 
   // iterate over each actor_name
   for (std::string& actor_name : object_list_actors_) {
@@ -540,6 +824,39 @@ void CarlaConverter::objectsCallback(const dom::ObjectArray::ConstSharedPtr msg)
   }
 }
 
+void CarlaConverter::cpmObjectsCallback(const dom::ObjectArray::ConstSharedPtr msg, std::string actor_name) {
+  pi::ObjectList msg_object_list = CarlaConverter::convertObjectArray(msg);
+
+  // Set fixed sensor ID and remove the actor's own entry, same as for the ground-truth object_list_actors_ path
+  for (auto& object : msg_object_list.objects) {
+    object.state.sensor_id[0] = ego_id_map_[actor_name];
+  }
+  msg_object_list.objects.erase(
+      std::remove_if(msg_object_list.objects.begin(), msg_object_list.objects.end(),
+                     [this, actor_name](const pi::Object& obj) { return obj.id == ego_id_map_[actor_name]; }),
+      msg_object_list.objects.end());
+
+  // transform the object_list from its source frame to the actor_name frame
+  pi::ObjectList msg_object_list_transformed;
+  if (!CarlaConverter::transformFrame(msg_object_list, msg_object_list_transformed, actor_name)) return;
+
+  auto pub_cpm = pub_etsi_cpm_map_.find(actor_name);
+  if (pub_cpm == pub_etsi_cpm_map_.end()) return;
+
+  try {
+    etsi_cpm::CollectivePerceptionMessage msg_cpm = convertObjectListCpm(msg_object_list_transformed, ego_id_map_[actor_name]);
+    pub_cpm->second->publish(msg_cpm);
+  } catch (const std::exception& e) {
+    if (this->now() - last_cpm_msg_ > rclcpp::Duration(1, 0)) {
+      RCLCPP_WARN(this->get_logger(),
+                  "Skip ObjectList to CPM conversion for actor '%s': %s "
+                  "(Make sure that utm frame exist and unix time is used!)",
+                  actor_name.c_str(), e.what());
+      last_cpm_msg_ = this->now();
+    }
+  }
+}
+
 void CarlaConverter::customObjectsCallback(const dom::ObjectArray::ConstSharedPtr msg, std::string topic_name) {
   pi::ObjectList msg_object_list_ = CarlaConverter::convertObjectArray(msg);
   pi::ObjectList msg_object_list_transformed;
@@ -552,6 +869,79 @@ void CarlaConverter::customObjectsCallback(const dom::ObjectArray::ConstSharedPt
   }
 }
 
+uint32_t CarlaConverter::resolveDynamicStationId(const pi::ObjectList& msg, const std::string& topic_name) {
+  // empty lists have no sensor id, so keep the topic's last station id
+  const auto last_station_id = dynamic_station_id_map_.find(topic_name);
+  if (msg.objects.empty() && last_station_id != dynamic_station_id_map_.end()) return last_station_id->second;
+
+  std::optional<uint32_t> station_id;
+  std::string source;
+
+  // 1. common sensor_id of the objects, set by cpm2objectlist, so relayed CPMs keep their sender
+  uint64_t sensor_id = 0;
+  for (const pi::Object& object : msg.objects) {
+    if (object.state.sensor_id.empty() || object.state.sensor_id[0] == 0 ||
+        object.state.sensor_id[0] > std::numeric_limits<uint32_t>::max() ||
+        (sensor_id != 0 && object.state.sensor_id[0] != sensor_id)) {
+      sensor_id = 0;
+      break;
+    }
+    sensor_id = object.state.sensor_id[0];
+  }
+  if (sensor_id != 0) {
+    station_id = static_cast<uint32_t>(sensor_id);
+    source = "taken from the objects' sensor id";
+  }
+
+  // 2. CARLA id of the only actor named in the topic, e.g. ego_vehicle in ~/ego_vehicle/ideal_objects
+  if (!station_id.has_value()) {
+    std::optional<cm::CarlaActorInfo::_id_type> actor_id;
+    std::string role_name;
+    bool is_unique = true;
+    std::stringstream topic_name_ss(topic_name);
+    std::string segment;
+    while (std::getline(topic_name_ss, segment, '/')) {
+      const auto station_actor_id = station_actor_ids_.find(segment);
+      if (station_actor_id == station_actor_ids_.end()) continue;
+      if (actor_id.has_value() && *actor_id != station_actor_id->second) is_unique = false;
+      actor_id = station_actor_id->second;
+      role_name = segment;
+    }
+    if (actor_id.has_value() && is_unique) {
+      station_id = *actor_id;
+      source = "CARLA id of the actor '" + role_name + "' in the topic name";
+    }
+  }
+
+  // 3. hash of the topic name
+  if (!station_id.has_value()) {
+    station_id = static_cast<uint32_t>(std::hash<std::string>{}(topic_name)) | 0x80000000U;
+    source = "derived from the topic name, as neither the objects' sensor id nor the topic name identify a station";
+  }
+
+  // resolved per message to follow the actor list (e.g. respawns), but only changes are logged
+  if (last_station_id == dynamic_station_id_map_.end() || last_station_id->second != *station_id) {
+    dynamic_station_id_map_[topic_name] = *station_id;
+    ROS_LOG_STREAM(INFO, "Using station id " << *station_id << " for CPMs from '" << topic_name << "' (" << source << ")");
+  }
+  return *station_id;
+}
+
+void CarlaConverter::dynamicObjectListCpmCallback(const pi::ObjectList::ConstSharedPtr msg, std::string topic_name) {
+  try {
+    etsi_cpm::CollectivePerceptionMessage msg_cpm = convertObjectListCpm(*msg, resolveDynamicStationId(*msg, topic_name));
+    pub_dynamic_cpm_map_[topic_name]->publish(msg_cpm);
+  } catch (const std::exception& e) {
+    if (this->now() - last_cpm_msg_ > rclcpp::Duration(1, 0)) {
+      RCLCPP_WARN(this->get_logger(),
+                  "Skip ObjectList to CPM conversion for topic '%s': %s "
+                  "(Make sure that utm frame exist and unix time is used!)",
+                  topic_name.c_str(), e.what());
+      last_cpm_msg_ = this->now();
+    }
+  }
+}
+
 pi::ObjectList CarlaConverter::convertObjectArray(const dom::ObjectArray::ConstSharedPtr msg) {
   // map the objects from the CARLA format to the perception_msgs format
   pi::ObjectList msg_object_list_;
@@ -561,13 +951,14 @@ pi::ObjectList CarlaConverter::convertObjectArray(const dom::ObjectArray::ConstS
     // only add classified objects
     if (!msg->objects[i].object_classified) continue;
 
-    for (auto& actor_name : ego_data_actors_) {
+    for (const auto& actor_name : ego_data_actors_) {
       // only continue if ego_info_set_
       if (!ego_info_set_map_[actor_name]) continue;
 
-      // get shape from actor_name vehicle
-      if (ego_id_map_[actor_name] == msg->objects[i].id) {
+      // get shape and classification from actor_name vehicle
+      if (static_cast<uint32_t>(ego_id_map_[actor_name]) == msg->objects[i].id) {
         ego_shape_map_[actor_name] = msg->objects[i].shape;
+        ego_classification_map_[actor_name] = convertClassification(msg->objects[i].classification);
         ego_shape_set_map_[actor_name] = true;
       }
     }
@@ -621,26 +1012,7 @@ pi::ObjectList CarlaConverter::convertObjectArray(const dom::ObjectArray::ConstS
 
     objectTemp.state.classifications.resize(1);
     objectTemp.state.classifications[0].probability = 1.0;  // always 1.0 as source is CARLA
-    switch (static_cast<int>(msg->objects[i].classification)) {
-      case dom::Object::CLASSIFICATION_PEDESTRIAN:
-        objectTemp.state.classifications[0].type = pi::ObjectClassification::PEDESTRIAN;
-        break;
-      case dom::Object::CLASSIFICATION_BIKE:
-        objectTemp.state.classifications[0].type = pi::ObjectClassification::BICYCLE;
-        break;
-      case dom::Object::CLASSIFICATION_MOTORCYCLE:
-        objectTemp.state.classifications[0].type = pi::ObjectClassification::MOTORCYCLE;
-        break;
-      case dom::Object::CLASSIFICATION_CAR:
-        objectTemp.state.classifications[0].type = pi::ObjectClassification::CAR;
-        break;
-      case dom::Object::CLASSIFICATION_TRUCK:
-        objectTemp.state.classifications[0].type = pi::ObjectClassification::UTILITY;
-        break;
-      default:
-        objectTemp.state.classifications[0].type = pi::ObjectClassification::UNCLASSIFIED;
-        break;
-    }
+    objectTemp.state.classifications[0].type = convertClassification(msg->objects[i].classification);
 
     // set z for vehicles to center
     if (objectTemp.state.classifications[0].type != pi::ObjectClassification::PEDESTRIAN) {
@@ -654,21 +1026,76 @@ pi::ObjectList CarlaConverter::convertObjectArray(const dom::ObjectArray::ConstS
   return msg_object_list_;
 }
 
-// TODO(ika): open-source etsi conversion
-// etsi_cam::CAM CarlaConverter::convertEgoDataCam(const pi::EgoData msg) {
-//   etsi_cam::CAM msg_cam;
-//   // TODO(ika): get direct parent frame of carla_map dynamically
-//   if (tf2_buffer_->_frameExists("utm_32N") && tf2_buffer_->canTransform("utm_32N", msg.header.frame_id, msg.header.stamp)) {
-//     ad2etsi::egodata2cam(msg_ego_data_, msg_cam, *tf2_buffer_.get(), 32, true);
-//   } else if (tf2_buffer_->_frameExists("utm_31N") &&
-//              tf2_buffer_->canTransform("utm_31N", msg.header.frame_id, msg.header.stamp)) {
-//     ad2etsi::egodata2cam(msg_ego_data_, msg_cam, *tf2_buffer_.get(), 31, true);
-//   } else {
-//     RCLCPP_ERROR(this->get_logger(), "Tranformation to global utm frame not found.");
-//   }
-//
-//   return msg_cam;
-// }
+bool CarlaConverter::resolveUtmZone(const std::string& frame_id, const rclcpp::Time& stamp, int& zone, bool& is_northp) {
+  // walk up the TF tree to the closest "utm_<zone><N|S>" ancestor (e.g. utm_31N -> carla_map), which
+  // anchors the source frame in WGS84
+  std::regex pattern_utm_frame(R"(utm_([0-9]+)([NS]))");
+  std::smatch match;
+  std::string frame = frame_id;
+  std::string parent;
+
+  while (!std::regex_match(frame, match, pattern_utm_frame)) {
+    if (!tf2_buffer_->_getParent(frame, tf2::TimePointZero, parent)) return false;
+    frame = parent;
+  }
+
+  geometry_msgs::msg::TransformStamped tf;
+  try {
+    tf = tf2_buffer_->lookupTransform(frame, frame_id, stamp);
+  } catch (const tf2::TransformException&) {
+    return false;
+  }
+
+  // etsi_its_msgs re-derives the zone from the reference position stored in the message and rejects
+  // every perceived object whose zone differs, so the conversion has to run in the zone natural to
+  // the source frame itself, not in the anchor's zone - for a CARLA map georeferenced to lat/lon 0/0
+  // the two differ for anything west of or south of the map origin. The reference position is stored
+  // in units of 1e-7 deg, so round to that before deriving the zone
+  double lat = 0.0;
+  double lon = 0.0;
+  double gamma = 0.0;
+  double k = 0.0;
+  double easting = 0.0;
+  double northing = 0.0;
+  GeographicLib::UTMUPS::Reverse(std::stoi(match[1]), match[2] == "N", tf.transform.translation.x, tf.transform.translation.y,
+                                 lat, lon, gamma, k);
+  GeographicLib::UTMUPS::Forward(std::round(lat * 1e7) * 1e-7, std::round(lon * 1e7) * 1e-7, zone, is_northp, easting, northing);
+
+  return tf2_buffer_->canTransform("utm_" + std::to_string(zone) + (is_northp ? "N" : "S"), frame_id, stamp);
+}
+
+etsi_cam::CAM CarlaConverter::convertEgoDataCam(const pi::EgoData msg) {
+  etsi_cam::CAM msg_cam;
+  int zone = 0;
+  bool is_northp = true;
+  if (!resolveUtmZone(msg.header.frame_id, msg.header.stamp, zone, is_northp)) {
+    throw std::runtime_error("Transformation to global utm frame not found.");
+  }
+  openads_etsi_its_conversion::egodata2cam(msg, msg_cam, *tf2_buffer_, zone, is_northp);
+
+  return msg_cam;
+}
+
+etsi_cpm::CollectivePerceptionMessage CarlaConverter::convertObjectListCpm(const pi::ObjectList& msg, uint32_t station_id) {
+  etsi_cpm::CollectivePerceptionMessage msg_cpm;
+  int zone = 0;
+  bool is_northp = true;
+  if (!resolveUtmZone(msg.header.frame_id, msg.header.stamp, zone, is_northp)) {
+    throw std::runtime_error("Transformation to global utm frame not found.");
+  }
+
+  // vehicle container for vehicles and stations missing from the actor list, RSU container for other actors
+  const auto station_actor_type = station_actor_types_.find(station_id);
+  const bool is_vehicle =
+      station_actor_type == station_actor_types_.end() || station_actor_type->second.rfind("vehicle.", 0) == 0;
+  const uint8_t station_type = is_vehicle ? etsi_cpm::WrappedCpmContainer::CHOICE_CONTAINER_DATA_ORIGINATING_VEHICLE_CONTAINER
+                                          : etsi_cpm::WrappedCpmContainer::CHOICE_CONTAINER_DATA_ORIGINATING_RSU_CONTAINER;
+
+  // an empty reference_pose_frame_id reports the origin of the ObjectList frame as the CPM reference position
+  openads_etsi_its_conversion::objectlist2cpm(msg, msg_cpm, *tf2_buffer_, station_type, station_id, "", zone, is_northp);
+
+  return msg_cpm;
+}
 
 bool CarlaConverter::transformFrame(const pi::ObjectList& msg_object_list,
                                     pi::ObjectList& msg_object_list_transformed,
