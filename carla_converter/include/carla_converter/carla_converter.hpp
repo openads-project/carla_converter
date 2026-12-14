@@ -332,6 +332,15 @@ class CarlaConverter : public rclcpp::Node {
   uint32_t resolveDynamicStationId(const pi::ObjectList& msg, const std::string& topic_name);
 
   /**
+   * @brief Checks whether the given CARLA actor is a walker according to the latest actor list. Walkers cannot be ITS
+   *        stations, so they send neither CAMs nor CPMs
+   *
+   * @param actor_id CARLA actor id
+   * @return whether the actor is a walker
+   */
+  bool isWalker(cm::CarlaActorInfo::_id_type actor_id) const;
+
+  /**
    * @brief Transforms an ObjectList into the target TF frame, falling back to parent frames
    *
    * @param msg_object_list input ObjectList in source frame

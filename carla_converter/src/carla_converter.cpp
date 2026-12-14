@@ -427,6 +427,14 @@ void CarlaConverter::actorListCallback(const cm::CarlaActorList::ConstSharedPtr 
 
   for (const auto& actor : msg->actors) {
     const bool is_cam_actor = cam_actors_.count(actor.rolename) > 0;
+
+    // walkers cannot be ITS stations and send no CAMs
+    if (is_cam_actor && actor.type.rfind("walker.", 0) == 0) {
+      RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 60000,
+                           "Ignoring cam_actors entry '%s', as it is a walker (%s) and walkers send no CAMs",
+                           actor.rolename.c_str(), actor.type.c_str());
+      continue;
+    }
     if (is_cam_actor) cam_senders[actor.id] = actor.rolename;
 
     if (actor.type.rfind("vehicle.", 0) != 0) continue;
@@ -851,6 +859,13 @@ void CarlaConverter::cpmObjectsCallback(const dom::ObjectArray::ConstSharedPtr m
   }
   const cm::CarlaEgoVehicleInfo::_id_type station_id = ego_id->second;
 
+  // walkers cannot be ITS stations and send no CPMs
+  if (isWalker(station_id)) {
+    RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 60000,
+                         "Skip CPM for actor '%s', as it is a walker and walkers send no CPMs", actor_name.c_str());
+    return;
+  }
+
   pi::ObjectList msg_object_list = CarlaConverter::convertObjectArray(msg);
 
   // Set fixed sensor ID and remove the actor's own entry, same as for the ground-truth object_list_actors_ path
@@ -952,9 +967,24 @@ uint32_t CarlaConverter::resolveDynamicStationId(const pi::ObjectList& msg, cons
   return *station_id;
 }
 
+bool CarlaConverter::isWalker(const cm::CarlaActorInfo::_id_type actor_id) const {
+  const auto station_actor_type = station_actor_types_.find(actor_id);
+  return station_actor_type != station_actor_types_.end() && station_actor_type->second.rfind("walker.", 0) == 0;
+}
+
 void CarlaConverter::dynamicObjectListCpmCallback(const pi::ObjectList::ConstSharedPtr msg, std::string topic_name) {
+  const uint32_t station_id = resolveDynamicStationId(*msg, topic_name);
+
+  // walkers cannot be ITS stations and send no CPMs
+  if (isWalker(station_id)) {
+    RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 60000,
+                         "Skip CPM for topic '%s', as its station id %u belongs to a walker and walkers send no CPMs",
+                         topic_name.c_str(), station_id);
+    return;
+  }
+
   try {
-    etsi_cpm::CollectivePerceptionMessage msg_cpm = convertObjectListCpm(*msg, resolveDynamicStationId(*msg, topic_name));
+    etsi_cpm::CollectivePerceptionMessage msg_cpm = convertObjectListCpm(*msg, station_id);
     pub_dynamic_cpm_map_[topic_name]->publish(msg_cpm);
   } catch (const std::exception& e) {
     if (this->now() - last_cpm_msg_ > rclcpp::Duration(1, 0)) {
@@ -1109,7 +1139,8 @@ etsi_cpm::CollectivePerceptionMessage CarlaConverter::convertObjectListCpm(const
     throw std::runtime_error("Transformation to global utm frame not found.");
   }
 
-  // vehicle container for vehicles and stations missing from the actor list, RSU container for other actors
+  // vehicle container for vehicles and stations missing from the actor list, RSU container for other actors, e.g.
+  // roadside units spawned as static.prop.* (walkers send no CPMs and are skipped before)
   const auto station_actor_type = station_actor_types_.find(station_id);
   const bool is_vehicle =
       station_actor_type == station_actor_types_.end() || station_actor_type->second.rfind("vehicle.", 0) == 0;
