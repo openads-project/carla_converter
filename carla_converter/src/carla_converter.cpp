@@ -759,9 +759,8 @@ void CarlaConverter::publishCam(const std::string& actor_name, const pi::Object&
   acceleration.x = oa::getAccLon(object);
   acceleration.y = oa::getAccLat(object);
 
-  const pi::EgoData msg_ego_data =
-      buildEgoData(object.state.header, pose, velocity, oa::getYawRate(object), acceleration,
-                   static_cast<pi::EgoData::_vehicle_id_type>(object.id), shape, classification);
+  const pi::EgoData msg_ego_data = buildEgoData(object.state.header, pose, velocity, oa::getYawRate(object), acceleration,
+                                                static_cast<pi::EgoData::_vehicle_id_type>(object.id), shape, classification);
 
   Publisher<etsi_cam::CAM>& pub_etsi_cam = pub_etsi_cam_map_[actor_name];
   if (!pub_etsi_cam) pub_etsi_cam = this->create_publisher<etsi_cam::CAM>("~/" + actor_name + "/etsi_cam", 1);
