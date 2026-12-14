@@ -13,12 +13,14 @@
   <a href="https://github.com/openads-project/carla_converter/actions/workflows/consistency.yml"><img src="https://github.com/openads-project/carla_converter/actions/workflows/consistency.yml/badge.svg"/></a>
 </p>
 
-**Converter for CARLA specific ROS 2 data to OpenADS interfaces**
+**Converter for CARLA specific ROS 2 data to OpenADS interfaces and ETSI ITS messages**
 
-The [carla_converter](carla_converter/README.md) node converts CARLA actor, object, traffic light, and world information into OpenADS-compatible messages. It only changes the message format and does not perform OpenADStack or vehicle-specific transformations. Key features:
+The [carla_converter](carla_converter/README.md) node converts CARLA actor, object, traffic light, and world information into OpenADS-compatible messages and ETSI ITS V2X messages. It only changes the message format and does not perform OpenADStack or vehicle-specific transformations. Key features:
 
 - **Object conversion**: converts CARLA object arrays into OpenADS object list outputs.
-- **Per-actor ego outputs**: publishes ego data from odometry, vehicle status, vehicle info, GNSS, and IMU inputs.
+- **Per-actor ego outputs**: publishes ego data from odometry, vehicle status, vehicle info, and IMU inputs.
+- **Cooperative Awareness Messages (CAM)**: publishes ETSI ITS CAMs for selected actors and, optionally, for a configurable share of all vehicles.
+- **Collective Perception Messages (CPM)**: converts the object lists of vehicles and roadside units into ETSI ITS CPMs.
 - **Traffic light support**: optionally converts CARLA traffic light info and status streams into traffic light object lists.
 - **Configurable integration**: exposes launch arguments and parameters for topic remapping, actor selection, covariance values, fixed frames, namespace, node name, and log level.
 
@@ -109,7 +111,7 @@ Package and node interfaces are documented in the respective package READMEs lis
 
 | Package | Description |
 | --- | --- |
-| [carla_converter](carla_converter/README.md) | Converter for CARLA specific ROS 2 data to OpenADS interfaces. |
+| [carla_converter](carla_converter/README.md) | Converter for CARLA specific ROS 2 data to OpenADS interfaces and ETSI ITS messages. |
 
 ## ⚖️ Licensing
 

@@ -4,7 +4,7 @@
 
   <name>carla_converter</name>
   <version>1.4.0</version>
-  <description>Converter for CARLA specific ROS 2 data to OpenADS interfaces.</description>
+  <description>Converter for CARLA specific ROS 2 data to OpenADS interfaces and ETSI ITS messages.</description>
 
   <maintainer email="christian.geller@rwth-aachen.de">Christian Geller</maintainer>
   <author email="christian.geller@rwth-aachen.de">Christian Geller</author>
@@ -20,8 +20,12 @@
 
   <depend>carla_msgs</depend>
   <depend>derived_object_msgs</depend>
+  <depend>etsi_its_cam_msgs</depend>
+  <depend>etsi_its_cpm_ts_msgs</depend>
+  <depend>geographiclib</depend>
   <depend>geometry_msgs</depend>
   <depend>nav_msgs</depend>
+  <depend>openads_etsi_its_conversion</depend>
   <depend>perception_msgs</depend>
   <depend>perception_msgs_utils</depend>
   <depend>sensor_msgs</depend>
