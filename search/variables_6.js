@@ -1,5 +1,4 @@
 var searchData=
 [
-  ['object_5flist_5factors_5f_0',['object_list_actors_',['../classcarla__converter_1_1CarlaConverter.html#a82daa8ef0404e207f669ad0dde5459c4',1,'carla_converter::CarlaConverter']]],
-  ['object_5flist_5factors_5fstring_5f_1',['object_list_actors_string_',['../classcarla__converter_1_1CarlaConverter.html#a5828c91e24277929ff26179bfd25117b',1,'carla_converter::CarlaConverter']]]
+  ['msg_5ftraffic_5flights_5f_0',['msg_traffic_lights_',['../classcarla__converter_1_1CarlaConverter.html#a6e01b6551240dd25af7fe5a8f7d81264',1,'carla_converter::CarlaConverter']]]
 ];

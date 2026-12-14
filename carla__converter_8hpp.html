@@ -28,7 +28,7 @@
  <tbody>
  <tr id="projectrow">
   <td id="projectalign">
-   <div id="projectname">carla_converter<span id="projectnumber">&#160;v1.4.0</span>
+   <div id="projectname">carla_converter<span id="projectnumber">&#160;v1.5.0</span>
    </div>
   </td>
  </tr>
@@ -109,26 +109,37 @@ $(function(){initNavTree('carla__converter_8hpp.html',''); initResizable(true); 
 <div class="textblock"><code>#include &lt;tf2_ros/buffer.h&gt;</code><br />
 <code>#include &lt;tf2_ros/static_transform_broadcaster.h&gt;</code><br />
 <code>#include &lt;tf2_ros/transform_listener.h&gt;</code><br />
+<code>#include &lt;GeographicLib/UTMUPS.hpp&gt;</code><br />
+<code>#include &lt;algorithm&gt;</code><br />
 <code>#include &lt;chrono&gt;</code><br />
+<code>#include &lt;functional&gt;</code><br />
+<code>#include &lt;limits&gt;</code><br />
 <code>#include &lt;map&gt;</code><br />
 <code>#include &lt;optional&gt;</code><br />
+<code>#include &lt;set&gt;</code><br />
 <code>#include &lt;string&gt;</code><br />
 <code>#include &lt;vector&gt;</code><br />
 <code>#include &lt;rclcpp/rclcpp.hpp&gt;</code><br />
 <code>#include &lt;regex&gt;</code><br />
-<code>#include &lt;derived_object_msgs/msg/object_array.hpp&gt;</code><br />
 <code>#include &lt;geometry_msgs/msg/accel.hpp&gt;</code><br />
+<code>#include &lt;geometry_msgs/msg/pose.hpp&gt;</code><br />
+<code>#include &lt;geometry_msgs/msg/vector3.hpp&gt;</code><br />
 <code>#include &lt;nav_msgs/msg/odometry.hpp&gt;</code><br />
 <code>#include &lt;sensor_msgs/msg/imu.hpp&gt;</code><br />
-<code>#include &lt;sensor_msgs/msg/nav_sat_fix.hpp&gt;</code><br />
 <code>#include &lt;shape_msgs/msg/solid_primitive.hpp&gt;</code><br />
+<code>#include &lt;tf2_geometry_msgs/tf2_geometry_msgs.hpp&gt;</code><br />
 <code>#include &lt;tf2_perception_msgs/tf2_perception_msgs.hpp&gt;</code><br />
+<code>#include &lt;carla_msgs/msg/carla_actor_list.hpp&gt;</code><br />
 <code>#include &lt;carla_msgs/msg/carla_ego_vehicle_info.hpp&gt;</code><br />
 <code>#include &lt;carla_msgs/msg/carla_ego_vehicle_status.hpp&gt;</code><br />
 <code>#include &lt;carla_msgs/msg/carla_traffic_light_info_list.hpp&gt;</code><br />
 <code>#include &lt;carla_msgs/msg/carla_traffic_light_status_list.hpp&gt;</code><br />
 <code>#include &lt;carla_msgs/msg/carla_world_info.hpp&gt;</code><br />
+<code>#include &lt;etsi_its_cam_msgs/msg/cam.hpp&gt;</code><br />
+<code>#include &lt;etsi_its_cpm_ts_msgs/msg/collective_perception_message.hpp&gt;</code><br />
+<code>#include &lt;openads_etsi_its_conversion/conversion.hpp&gt;</code><br />
 <code>#include &lt;perception_msgs_utils/object_access.hpp&gt;</code><br />
+<code>#include &lt;std_msgs/msg/header.hpp&gt;</code><br />
 <code>#include &lt;std_msgs/msg/string.hpp&gt;</code><br />
 </div>
 <p><a href="carla__converter_8hpp_source.html">Go to the source code of this file.</a></p>
@@ -189,7 +200,7 @@ Variables</h2></td></tr>
 </div><div class="memdoc">
 <b>Value:</b><div class="fragment"><div class="line">RCLCPP_##level##_STREAM(this-&gt;get_logger(), __VA_ARGS__)</div>
 </div><!-- fragment -->
-<p class="definition">Definition at line <a class="el" href="carla__converter_8hpp_source.html#l00034">34</a> of file <a class="el" href="carla__converter_8hpp_source.html">carla_converter.hpp</a>.</p>
+<p class="definition">Definition at line <a class="el" href="carla__converter_8hpp_source.html#l00045">45</a> of file <a class="el" href="carla__converter_8hpp_source.html">carla_converter.hpp</a>.</p>
 
 </div>
 </div>
@@ -208,7 +219,7 @@ template&lt;typename T &gt; </div>
       </table>
 </div><div class="memdoc">
 
-<p class="definition">Definition at line <a class="el" href="carla__converter_8hpp_source.html#l00050">50</a> of file <a class="el" href="carla__converter_8hpp_source.html">carla_converter.hpp</a>.</p>
+<p class="definition">Definition at line <a class="el" href="carla__converter_8hpp_source.html#l00062">62</a> of file <a class="el" href="carla__converter_8hpp_source.html">carla_converter.hpp</a>.</p>
 
 </div>
 </div>
@@ -226,7 +237,7 @@ template&lt;typename T &gt; </div>
       </table>
 </div><div class="memdoc">
 
-<p class="definition">Definition at line <a class="el" href="carla__converter_8hpp_source.html#l00048">48</a> of file <a class="el" href="carla__converter_8hpp_source.html">carla_converter.hpp</a>.</p>
+<p class="definition">Definition at line <a class="el" href="carla__converter_8hpp_source.html#l00060">60</a> of file <a class="el" href="carla__converter_8hpp_source.html">carla_converter.hpp</a>.</p>
 
 </div>
 </div>

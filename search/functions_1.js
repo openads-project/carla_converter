@@ -1,4 +1,4 @@
 var searchData=
 [
-  ['declareandloadparameter_0',['declareAndLoadParameter',['../classcarla__converter_1_1CarlaConverter.html#acc2495dc1d4ebd5ff6b972ba6341b0f3',1,'carla_converter::CarlaConverter']]]
+  ['buildegodata_0',['buildEgoData',['../classcarla__converter_1_1CarlaConverter.html#a0260f94a87e39f0820b8af1122a70f4f',1,'carla_converter::CarlaConverter']]]
 ];

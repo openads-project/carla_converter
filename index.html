@@ -28,7 +28,7 @@
  <tbody>
  <tr id="projectrow">
   <td id="projectalign">
-   <div id="projectname">carla_converter<span id="projectnumber">&#160;v1.4.0</span>
+   <div id="projectname">carla_converter<span id="projectnumber">&#160;v1.5.0</span>
    </div>
   </td>
  </tr>
@@ -104,11 +104,13 @@ $(function(){initNavTree('index.html',''); initResizable(true); });
 <p align="center"></p>
 <p><a href="https://openads-project.github.io"><img src="https://img.shields.io/badge/OpenADS-45ccc6" alt="" class="inline"/></a> <a href="https://www.ros.org"><img src="https://img.shields.io/badge/ROS 2-jazzy-22314e" alt="" class="inline"/></a> <a href="https://github.com/openads-project/carla_converter/releases/latest"><img src="https://img.shields.io/github/v/release/openads-project/carla_converter" alt="" class="inline"/></a> <a href="https://github.com/openads-project/carla_converter/blob/main/LICENSE"><img src="https://img.shields.io/github/license/openads-project/carla_converter" alt="" class="inline"/></a> <br  />
  <a href="https://github.com/openads-project/carla_converter/actions/workflows/docker-ros.yml"><img src="https://github.com/openads-project/carla_converter/actions/workflows/docker-ros.yml/badge.svg" alt="" style="pointer-events: none;" class="inline"/></a> <a href="https://github.com/openads-project/carla_converter/actions/workflows/compose-oci.yml"><img src="https://github.com/openads-project/carla_converter/actions/workflows/compose-oci.yml/badge.svg" alt="" style="pointer-events: none;" class="inline"/></a> <a href="https://github.com/openads-project/carla_converter/actions/workflows/helm-oci.yml"><img src="https://github.com/openads-project/carla_converter/actions/workflows/helm-oci.yml/badge.svg" alt="" style="pointer-events: none;" class="inline"/></a> <a href="https://openads-project.github.io/carla_converter"><img src="https://github.com/openads-project/carla_converter/actions/workflows/docs.yml/badge.svg" alt="" style="pointer-events: none;" class="inline"/></a> <a href="https://github.com/openads-project/carla_converter/actions/workflows/consistency.yml"><img src="https://github.com/openads-project/carla_converter/actions/workflows/consistency.yml/badge.svg" alt="" style="pointer-events: none;" class="inline"/></a> </p>
-<p><b>Converter for CARLA specific ROS 2 data to OpenADS interfaces</b></p>
-<p>The carla_converter node converts CARLA actor, object, traffic light, and world information into OpenADS-compatible messages. It only changes the message format and does not perform OpenADStack or vehicle-specific transformations. Key features:</p>
+<p><b>Converter for CARLA specific ROS 2 data to OpenADS interfaces and ETSI ITS messages</b></p>
+<p>The carla_converter node converts CARLA actor, object, traffic light, and world information into OpenADS-compatible messages and ETSI ITS V2X messages. It only changes the message format and does not perform OpenADStack or vehicle-specific transformations. Key features:</p>
 <ul>
 <li><b>Object conversion</b>: converts CARLA object arrays into OpenADS object list outputs.</li>
-<li><b>Per-actor ego outputs</b>: publishes ego data from odometry, vehicle status, vehicle info, GNSS, and IMU inputs.</li>
+<li><b>Per-actor ego outputs</b>: publishes ego data from odometry, vehicle status, vehicle info, and IMU inputs.</li>
+<li><b>Cooperative Awareness Messages (CAM)</b>: publishes ETSI ITS CAMs for selected actors and, optionally, for a configurable share of all vehicles.</li>
+<li><b>Collective Perception Messages (CPM)</b>: converts the object lists of vehicles and roadside units into ETSI ITS CPMs.</li>
 <li><b>Traffic light support</b>: optionally converts CARLA traffic light info and status streams into traffic light object lists.</li>
 <li><b>Configurable integration</b>: exposes launch arguments and parameters for topic remapping, actor selection, covariance values, fixed frames, namespace, node name, and log level.</li>
 </ul>
@@ -172,7 +174,7 @@ Run Tests</h2>
 <tr class="markdownTableHead">
 <th class="markdownTableHeadNone">Package   </th><th class="markdownTableHeadNone">Description    </th></tr>
 <tr class="markdownTableRowOdd">
-<td class="markdownTableBodyNone">carla_converter   </td><td class="markdownTableBodyNone">Converter for CARLA specific ROS 2 data to OpenADS interfaces.   </td></tr>
+<td class="markdownTableBodyNone">carla_converter   </td><td class="markdownTableBodyNone">Converter for CARLA specific ROS 2 data to OpenADS interfaces and ETSI ITS messages.   </td></tr>
 </table>
 <h1><a class="anchor" id="autotoc_md7"></a>
 ⚖️ Licensing</h1>

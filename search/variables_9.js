@@ -1,8 +1,19 @@
 var searchData=
 [
-  ['tf2_5fbuffer_5f_0',['tf2_buffer_',['../classcarla__converter_1_1CarlaConverter.html#a6f9bc54492e3db911771de0c40ee843e',1,'carla_converter::CarlaConverter']]],
-  ['tf2_5flistener_5f_1',['tf2_listener_',['../classcarla__converter_1_1CarlaConverter.html#a8f20e6e2f4a9d6b63e15482324b6e661',1,'carla_converter::CarlaConverter']]],
-  ['timer_5f_2',['timer_',['../classcarla__converter_1_1CarlaConverter.html#ae7f8b2fb2aa3af01da8e0c12b4b093b7',1,'carla_converter::CarlaConverter']]],
-  ['timer_5ftraffic_5flights_5f_3',['timer_traffic_lights_',['../classcarla__converter_1_1CarlaConverter.html#a45eb54b30197ce9d12ddc2c8ecb5bb21',1,'carla_converter::CarlaConverter']]],
-  ['traffic_5flight_5ffrequency_5f_4',['traffic_light_frequency_',['../classcarla__converter_1_1CarlaConverter.html#aaf0fa70ebdaf3f059fa71788165c16a9',1,'carla_converter::CarlaConverter']]]
+  ['standstill_5fthreshold_5f_0',['standstill_threshold_',['../classcarla__converter_1_1CarlaConverter.html#a6c154aae01ac6ad9675cfeb0136ea4fe',1,'carla_converter::CarlaConverter']]],
+  ['station_5factor_5fids_5f_1',['station_actor_ids_',['../classcarla__converter_1_1CarlaConverter.html#a73a02487ffbad9d2865973b0ef741578',1,'carla_converter::CarlaConverter']]],
+  ['station_5factor_5ftypes_5f_2',['station_actor_types_',['../classcarla__converter_1_1CarlaConverter.html#ae7e47d4e2350e6975dcb662f8d10989a',1,'carla_converter::CarlaConverter']]],
+  ['steering_5fangle_5fack_5fvariance_5f_3',['steering_angle_ack_variance_',['../classcarla__converter_1_1CarlaConverter.html#a012fa4ff16d09b2eeb92a6946eda24c1',1,'carla_converter::CarlaConverter']]],
+  ['sub_5factor_5flist_5f_4',['sub_actor_list_',['../classcarla__converter_1_1CarlaConverter.html#a1b57d0090772f94c6ba5065340979476',1,'carla_converter::CarlaConverter']]],
+  ['sub_5fcpm_5fobjects_5fmap_5f_5',['sub_cpm_objects_map_',['../classcarla__converter_1_1CarlaConverter.html#abaceace98d489f3e0e4dc18248db7e7b',1,'carla_converter::CarlaConverter']]],
+  ['sub_5fcustom_5fobjects_5fmap_5f_6',['sub_custom_objects_map_',['../classcarla__converter_1_1CarlaConverter.html#af6662c74cbffed09681e51b8db95d961',1,'carla_converter::CarlaConverter']]],
+  ['sub_5fdynamic_5fcpm_5fmap_5f_7',['sub_dynamic_cpm_map_',['../classcarla__converter_1_1CarlaConverter.html#a27e66478e12d5ec665c4ca019a3f853c',1,'carla_converter::CarlaConverter']]],
+  ['sub_5fimu_5fmap_5f_8',['sub_imu_map_',['../classcarla__converter_1_1CarlaConverter.html#ac53eea9c3a17ceff865aa3dbd9a99a7a',1,'carla_converter::CarlaConverter']]],
+  ['sub_5fobjects_5f_9',['sub_objects_',['../classcarla__converter_1_1CarlaConverter.html#a1da3dc1d815579219885bf95225eac23',1,'carla_converter::CarlaConverter']]],
+  ['sub_5fodometry_5fmap_5f_10',['sub_odometry_map_',['../classcarla__converter_1_1CarlaConverter.html#acf69e534a36de71c2e4956f1521a0396',1,'carla_converter::CarlaConverter']]],
+  ['sub_5ftraffic_5flight_5finfo_5f_11',['sub_traffic_light_info_',['../classcarla__converter_1_1CarlaConverter.html#ab4fd210d3bd5cf80fce8e81150eac69b',1,'carla_converter::CarlaConverter']]],
+  ['sub_5ftraffic_5flight_5fstatus_5f_12',['sub_traffic_light_status_',['../classcarla__converter_1_1CarlaConverter.html#ab5ecf90a017be42c212daa47d579d942',1,'carla_converter::CarlaConverter']]],
+  ['sub_5fvehicle_5finfo_5fmap_5f_13',['sub_vehicle_info_map_',['../classcarla__converter_1_1CarlaConverter.html#a4a8ef47328bed939b3abe45bf9d5724e',1,'carla_converter::CarlaConverter']]],
+  ['sub_5fvehicle_5fstatus_5fmap_5f_14',['sub_vehicle_status_map_',['../classcarla__converter_1_1CarlaConverter.html#a6ea87ea9cd824d9868cfb0c63234523e',1,'carla_converter::CarlaConverter']]],
+  ['sub_5fworld_5finfo_5f_15',['sub_world_info_',['../classcarla__converter_1_1CarlaConverter.html#ad603320fe390e82d167d4ca6d4b6800b',1,'carla_converter::CarlaConverter']]]
 ];
