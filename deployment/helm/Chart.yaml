@@ -2,7 +2,7 @@ apiVersion: v2
 name: carla-converter
 version: 1.4.0
 appVersion: 1.4.0
-description: Converter for CARLA specific ROS 2 data to OpenADS interfaces
+description: Converter for CARLA specific ROS 2 data to OpenADS interfaces and ETSI ITS messages
 dependencies:
   - repository: oci://ghcr.io/openads-project/openads-helm
     name: openadservice
