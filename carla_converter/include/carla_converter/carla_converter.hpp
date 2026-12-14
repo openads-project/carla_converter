@@ -20,7 +20,6 @@
 #include <rclcpp/rclcpp.hpp>
 #include <regex>
 
-#include <derived_object_msgs/msg/object_array.hpp>
 #include <geometry_msgs/msg/accel.hpp>
 #include <geometry_msgs/msg/pose.hpp>
 #include <geometry_msgs/msg/vector3.hpp>
@@ -45,7 +44,6 @@
 
 #define ROS_LOG_STREAM(level, ...) RCLCPP_##level##_STREAM(this->get_logger(), __VA_ARGS__)
 
-namespace dom = derived_object_msgs::msg;
 namespace gm = geometry_msgs::msg;
 namespace nm = nav_msgs::msg;
 namespace pi = perception_msgs::msg;
@@ -124,7 +122,8 @@ class CarlaConverter : public rclcpp::Node {
 
   /**
    * @brief Periodically scans all active topics and subscribes to any new
-   *        CARLA ObjectArray topics not yet covered by a static subscription and, if
+   *        object list topics of the CARLA ROS bridge (under /carla/, outside the converter's namespace)
+   *        not yet covered by a static subscription and, if
    *        cpm_topic_pattern is set, any perception_msgs ObjectList topic matching
    *        that pattern, except ~/<actor_name>/object_list of cpm_actors
    */
@@ -170,12 +169,13 @@ class CarlaConverter : public rclcpp::Node {
                            uint8_t classification) const;
 
   /**
-   * @brief Converts the state of an actor from /carla/objects to a CAM and publishes it
+   * @brief Converts the state of an actor from /carla/objects (the center of its bounding box) to a CAM and
+   *        publishes it
    *
    * @param actor_name name to publish the CAM under
    * @param object the actor's entry in /carla/objects
    */
-  void publishCam(const std::string& actor_name, const dom::Object& object);
+  void publishCam(const std::string& actor_name, const pi::Object& object);
 
   /**
    * @brief Removes the CAM publishers of actors that no longer send CAMs, e.g. despawned vehicles or vehicles no longer
@@ -217,29 +217,29 @@ class CarlaConverter : public rclcpp::Node {
   void odometryCallback(const nm::Odometry::ConstSharedPtr msg, std::string actor_name);
 
   /**
-   * @brief Converts the global CARLA object array and publishes per-actor transformed object lists, as well as the
+   * @brief Converts the global CARLA object list and publishes per-actor transformed object lists, as well as the
    *        CAMs of cam_actors and vehicles selected via cam_penetration_rate
    *
-   * @param msg incoming ObjectArray message
+   * @param msg incoming ObjectList message
    */
-  void objectsCallback(const dom::ObjectArray::ConstSharedPtr msg);
+  void objectsCallback(const pi::ObjectList::ConstSharedPtr msg);
 
   /**
-   * @brief Converts a cpm_actor's own ideal object sensor ObjectArray (/carla/<actor_name>/<cpm_objects_topic>)
+   * @brief Converts a cpm_actor's own ideal object sensor ObjectList (/carla/<actor_name>/<cpm_objects_topic>)
    *        to CPM and publishes it.
    *
-   * @param msg incoming ObjectArray message
+   * @param msg incoming ObjectList message
    * @param actor_name name of the CARLA actor
    */
-  void cpmObjectsCallback(const dom::ObjectArray::ConstSharedPtr msg, std::string actor_name);
+  void cpmObjectsCallback(const pi::ObjectList::ConstSharedPtr msg, std::string actor_name);
 
   /**
-   * @brief Converts a custom ObjectArray topic and publishes the result, optionally transformed
+   * @brief Converts a custom object list topic of the bridge and publishes the result, optionally transformed
    *
-   * @param msg incoming ObjectArray message
+   * @param msg incoming ObjectList message
    * @param topic_name source topic name (without the /carla/ prefix)
    */
-  void customObjectsCallback(const dom::ObjectArray::ConstSharedPtr msg, std::string topic_name);
+  void customObjectsCallback(const pi::ObjectList::ConstSharedPtr msg, std::string topic_name);
 
   /**
    * @brief Converts a dynamically discovered ObjectList topic (matching cpm_topic_pattern) to
@@ -277,12 +277,14 @@ class CarlaConverter : public rclcpp::Node {
   void publishTrafficLights();
 
   /**
-   * @brief Converts a CARLA ObjectArray to a perception_msgs ObjectList
+   * @brief Converts an object list of the CARLA ROS bridge: keeps the classified HEXAMOTION objects and sets their
+   *        existence probability, sensor id (0) and the configured variances; records the shape and classification
+   *        of ego_data_actors
    *
-   * @param msg CARLA ObjectArray to convert
+   * @param msg object list of the bridge
    * @return converted ObjectList
    */
-  pi::ObjectList convertObjectArray(const dom::ObjectArray::ConstSharedPtr msg);
+  pi::ObjectList convertObjectList(const pi::ObjectList::ConstSharedPtr msg);
 
   /**
    * @brief Converts an EgoData message to an ETSI CAM message using the UTM transform
@@ -370,7 +372,7 @@ class CarlaConverter : public rclcpp::Node {
   rclcpp::Time last_cpm_msg_;
 
   // subscriber and publisher
-  Subscriber<dom::ObjectArray> sub_objects_;
+  Subscriber<pi::ObjectList> sub_objects_;
   Subscriber<cm::CarlaActorList> sub_actor_list_;
   Subscriber<cm::CarlaTrafficLightInfoList> sub_traffic_light_info_;
   Subscriber<cm::CarlaTrafficLightStatusList> sub_traffic_light_status_;
@@ -380,8 +382,8 @@ class CarlaConverter : public rclcpp::Node {
   std::map<std::string, Subscriber<nm::Odometry>> sub_odometry_map_;
   std::map<std::string, Subscriber<cm::CarlaEgoVehicleStatus>> sub_vehicle_status_map_;
   std::map<std::string, Subscriber<cm::CarlaEgoVehicleInfo>> sub_vehicle_info_map_;
-  std::map<std::string, Subscriber<dom::ObjectArray>> sub_custom_objects_map_;
-  std::map<std::string, Subscriber<dom::ObjectArray>> sub_cpm_objects_map_;
+  std::map<std::string, Subscriber<pi::ObjectList>> sub_custom_objects_map_;
+  std::map<std::string, Subscriber<pi::ObjectList>> sub_cpm_objects_map_;
   std::map<std::string, Subscriber<pi::ObjectList>> sub_dynamic_cpm_map_;
 
   // last station id per topic matching cpm_topic_pattern
@@ -435,7 +437,7 @@ class CarlaConverter : public rclcpp::Node {
   std::map<std::string, uint8_t> ego_classification_map_;
 
   // actors that send CAMs (CARLA id -> name to publish under): cam_actors and vehicles selected via cam_penetration_rate
-  std::map<dom::Object::_id_type, std::string> cam_senders_;
+  std::map<cm::CarlaActorInfo::_id_type, std::string> cam_senders_;
   // vehicles currently selected via cam_penetration_rate
   std::set<std::string> cam_penetration_actors_;
 

@@ -37,18 +37,18 @@ flowchart LR
 
 | Topic | Type | Description |
 | --- | --- | --- |
-| `/carla/objects` | `derived_object_msgs/msg/ObjectArray` | Objects in the CARLA environment, also the source of all CAMs |
+| `/carla/objects` | `perception_msgs/msg/ObjectList` | Objects in the CARLA environment, also the source of all CAMs |
 | `/carla/actor_list` | `carla_msgs/msg/CarlaActorList` | CARLA actor list, used to resolve the actor ids, and with them the station ids, of configured actors (e.g. infrastructure units without `vehicle_info`) and of topics matching `cpm_topic_pattern`, to find the actors from `cam_actors` and as vehicle population for `cam_penetration_rate` |
 | `/carla/traffic_lights/info` | `carla_msgs/msg/CarlaTrafficLightInfoList` | Global traffic light information |
 | `/carla/traffic_lights/status` | `carla_msgs/msg/CarlaTrafficLightStatusList` | Global traffic light status |
 | `/carla/world_info` | `carla_msgs/msg/CarlaWorldInfo` | CARLA world/map info |
 | `"/carla/" + actor_name + "/vehicle_info"` | `carla_msgs/msg/CarlaEgoVehicleInfo` | Vehicle metadata for actors from `ego_data_actors` and `object_list_actors` |
-| `"/carla/" + actor_name + "/" + cpm_objects_topic_` | `derived_object_msgs/msg/ObjectArray` | Actor's own ideal object sensor feed, for each actor from `cpm_actors` |
+| `"/carla/" + actor_name + "/" + cpm_objects_topic_` | `perception_msgs/msg/ObjectList` | Actor's own ideal object sensor feed, for each actor from `cpm_actors` |
 | `"/carla/" + actor_name + "/odometry"` | `nav_msgs/msg/Odometry` | Odometry for each actor from `ego_data_actors` |
 | `"/carla/" + actor_name + "/vehicle_status"` | `carla_msgs/msg/CarlaEgoVehicleStatus` | Vehicle status for each actor from `ego_data_actors` |
 | `"/carla/" + actor_name + "/imu"` | `sensor_msgs/msg/Imu` | IMU data for each actor from `ego_data_actors` |
-| `"/carla/" + topic_name` | `derived_object_msgs/msg/ObjectArray` | Custom CARLA ObjectArray topics that are subscribed and converted automatically |
-| `topic.first` | `perception_msgs/msg/ObjectList` | Any object list topic matching `cpm_topic_pattern`, except `~/<actor_name>/object_list` of `cpm_actors`, is subscribed and converted to CPM automatically |
+| `"/carla/" + topic_name` | `perception_msgs/msg/ObjectList` | Custom object list topics of the CARLA ROS bridge that are subscribed and converted automatically |
+| `topic.first` | `perception_msgs/msg/ObjectList` | Any other object list topic matching `cpm_topic_pattern`, except `~/<actor_name>/object_list` of `cpm_actors`, is subscribed and converted to CPM automatically |
 
 #### Published Topics
 
@@ -60,7 +60,7 @@ flowchart LR
 | `"~/" + actor_name + "/object_list"` | `perception_msgs/msg/ObjectList` | Object list transformed into each actor frame from `object_list_actors` |
 | `"~/" + actor_name + "/cpm"` | `etsi_its_cpm_ts_msgs/msg/CollectivePerceptionMessage` | Object list converted to CPM for each actor from `cpm_actors` (requires simulation time to be current unix time) |
 | `"~/" + actor_name + "/ego_data"` | `perception_msgs/msg/EgoData` | Ego state for each actor from `ego_data_actors` |
-| `"~/" + topic_name` | `perception_msgs/msg/ObjectList` | Converted output for each custom CARLA ObjectArray topic |
+| `"~/" + topic_name` | `perception_msgs/msg/ObjectList` | Converted output for each custom object list topic |
 | `"~/" + cpm_topic_suffix` | `etsi_its_cpm_ts_msgs/msg/CollectivePerceptionMessage` | CPM for each topic discovered via `cpm_topic_pattern` (a trailing `object_list` is replaced by `cpm`, otherwise `/cpm` is appended; requires the source header stamp to be current unix time) |
 | `"~/" + actor_name + "/etsi_cam"` | `etsi_its_cam_msgs/msg/CAM` | State from `/carla/objects` converted to CAM for each actor from `cam_actors` and each vehicle selected via `cam_penetration_rate` (requires simulation time to be of valid unix time) |
 

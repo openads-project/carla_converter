@@ -19,7 +19,6 @@
   <depend>rclcpp_components</depend>
 
   <depend>carla_msgs</depend>
-  <depend>derived_object_msgs</depend>
   <depend>etsi_its_cam_msgs</depend>
   <depend>etsi_its_cpm_ts_msgs</depend>
   <depend>geographiclib</depend>

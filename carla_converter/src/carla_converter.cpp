@@ -13,45 +13,6 @@ const std::string kCarlaTrafficLightsInfoTopic = "/carla/traffic_lights/info";
 const std::string kCarlaTrafficLightsStatusTopic = "/carla/traffic_lights/status";
 const std::string kCarlaWorldInfoTopic = "/carla/world_info";
 
-/**
- * @brief Rotates a vector from the map frame into the frame of an actor with the given orientation,
- *        as the CARLA ROS bridge does for the odometry twist
- *
- * @param vector vector in the map frame
- * @param orientation orientation of the actor in the map frame
- * @return vector in the actor frame
- */
-gm::Vector3 rotateIntoActorFrame(const gm::Vector3& vector, const gm::Quaternion& orientation) {
-  tf2::Quaternion quat_tf;
-  tf2::fromMsg(orientation, quat_tf);
-  tf2::Vector3 vector_tf;
-  tf2::fromMsg(vector, vector_tf);
-  return tf2::toMsg(tf2::quatRotate(quat_tf.inverse(), vector_tf));
-}
-
-/**
- * @brief Converts a CARLA object classification to a perception_msgs object classification
- *
- * @param classification_carla classification of a derived_object_msgs Object
- * @return matching perception_msgs classification type, or unclassified if unsupported
- */
-uint8_t convertClassification(const uint8_t classification_carla) {
-  switch (classification_carla) {
-    case dom::Object::CLASSIFICATION_PEDESTRIAN:
-      return pi::ObjectClassification::PEDESTRIAN;
-    case dom::Object::CLASSIFICATION_BIKE:
-      return pi::ObjectClassification::BICYCLE;
-    case dom::Object::CLASSIFICATION_MOTORCYCLE:
-      return pi::ObjectClassification::MOTORCYCLE;
-    case dom::Object::CLASSIFICATION_CAR:
-      return pi::ObjectClassification::CAR;
-    case dom::Object::CLASSIFICATION_TRUCK:
-      return pi::ObjectClassification::UTILITY;
-    default:
-      return pi::ObjectClassification::UNCLASSIFIED;
-  }
-}
-
 }  // namespace
 
 CarlaConverter::CarlaConverter() : Node("carla_converter") {
@@ -243,7 +204,7 @@ void CarlaConverter::setup() {
     };
   };
   auto cpmObjectsArgCallback = [this](const std::string& actor_name) {
-    return [this, actor_name](const dom::ObjectArray::ConstSharedPtr msg) -> void {
+    return [this, actor_name](const pi::ObjectList::ConstSharedPtr msg) -> void {
       CarlaConverter::cpmObjectsCallback(msg, actor_name);
     };
   };
@@ -259,7 +220,7 @@ void CarlaConverter::setup() {
   qosLatching.reliable();
 
   // setup subscriber and publisher
-  sub_objects_ = this->create_subscription<dom::ObjectArray>(
+  sub_objects_ = this->create_subscription<pi::ObjectList>(
       kCarlaObjectsTopic, 1, std::bind(&CarlaConverter::objectsCallback, this, std::placeholders::_1));
   pub_objects_carla_map_ = this->create_publisher<pi::ObjectList>("~/object_list", 1);
   RCLCPP_INFO(this->get_logger(), "Subscribed to '%s'", sub_objects_->get_topic_name());
@@ -320,7 +281,7 @@ void CarlaConverter::setup() {
           this->create_publisher<etsi_cpm::CollectivePerceptionMessage>("~/" + actor_name + "/cpm", 1);
       pub_etsi_cpm_map_.insert({actor_name, pub_cpm});
 
-      Subscriber<dom::ObjectArray> sub_cpm_objects = this->create_subscription<dom::ObjectArray>(
+      Subscriber<pi::ObjectList> sub_cpm_objects = this->create_subscription<pi::ObjectList>(
           "/carla/" + actor_name + "/" + cpm_objects_topic_, 1, cpmObjectsArgCallback(actor_name));
       sub_cpm_objects_map_.insert({actor_name, sub_cpm_objects});
 
@@ -419,11 +380,11 @@ void CarlaConverter::actorListCallback(const cm::CarlaActorList::ConstSharedPtr 
   }
 
   // actors that send CAMs (CARLA id -> name): all cam_actors_, and the vehicles selected via cam_penetration_rate below
-  std::map<dom::Object::_id_type, std::string> cam_senders;
+  std::map<cm::CarlaActorInfo::_id_type, std::string> cam_senders;
   // vehicles on the map: cam_actors_ count towards cam_penetration_rate, all others are candidates (name, id)
   size_t n_vehicles = 0;
   size_t n_cam_actors = 0;
-  std::vector<std::pair<std::string, dom::Object::_id_type>> candidates;
+  std::vector<std::pair<std::string, cm::CarlaActorInfo::_id_type>> candidates;
 
   for (const auto& actor : msg->actors) {
     const bool is_cam_actor = cam_actors_.count(actor.rolename) > 0;
@@ -487,7 +448,7 @@ void CarlaConverter::actorListCallback(const cm::CarlaActorList::ConstSharedPtr 
 
 void CarlaConverter::subscribeCustomTopics() {
   auto customObjectsArgCallback = [this](const std::string& topic_name) {
-    return [this, topic_name](const dom::ObjectArray::ConstSharedPtr msg) -> void {
+    return [this, topic_name](const pi::ObjectList::ConstSharedPtr msg) -> void {
       CarlaConverter::customObjectsCallback(msg, topic_name);
     };
   };
@@ -496,14 +457,18 @@ void CarlaConverter::subscribeCustomTopics() {
       CarlaConverter::dynamicObjectListCpmCallback(msg, topic_name);
     };
   };
+  // the object lists of the CARLA ROS bridge are under /carla/, the converter's own outputs under its namespace
+  const std::string own_namespace = std::string(this->get_fully_qualified_name()) + "/";
+
   // iterate over all topics
   std::map<std::string, std::vector<std::string>> topics = this->get_topic_names_and_types();
   for (const auto& topic : topics) {
     std::string topic_name = topic.first;
     std::string topic_type = topic.second[0];
+    const bool is_bridge_topic = topic_name.rfind("/carla/", 0) == 0 && topic_name.rfind(own_namespace, 0) != 0;
 
-    if (topic_type == "derived_object_msgs/msg/ObjectArray") {
-      // skip the global feed and the per-actor object sensors (/carla/<actor>/objects); other ObjectArrays
+    if (topic_type == "perception_msgs/msg/ObjectList" && is_bridge_topic) {
+      // skip the global feed and the per-actor object sensors (/carla/<actor>/objects); other object lists
       // such as /carla/<actor>/v2x_objectlist are converted to ~/<actor>/...
       static const std::regex pattern_objects("/carla/.*\\/objects");
       if (topic_name == kCarlaObjectsTopic || std::regex_match(topic_name, pattern_objects)) continue;
@@ -517,8 +482,8 @@ void CarlaConverter::subscribeCustomTopics() {
       // skip if topic is already subscribed
       if (sub_custom_objects_map_.find(topic_name) != sub_custom_objects_map_.end()) continue;
 
-      Subscriber<dom::ObjectArray> sub_custom_objects =
-          this->create_subscription<dom::ObjectArray>("/carla/" + topic_name, 1, customObjectsArgCallback(topic_name));
+      Subscriber<pi::ObjectList> sub_custom_objects =
+          this->create_subscription<pi::ObjectList>("/carla/" + topic_name, 1, customObjectsArgCallback(topic_name));
       sub_custom_objects_map_.insert({topic_name, sub_custom_objects});
 
       Publisher<pi::ObjectList> pub_custom_objects = this->create_publisher<pi::ObjectList>("~/" + topic_name, 1);
@@ -775,13 +740,27 @@ pi::EgoData CarlaConverter::buildEgoData(const std_msgs::msg::Header& header,
   return msg_ego_data;
 }
 
-void CarlaConverter::publishCam(const std::string& actor_name, const dom::Object& object) {
-  // unlike odometry, /carla/objects carries the linear twist and accel in the map frame, so rotate them into the actor
-  // frame expected for the longitudinal and lateral components
-  const pi::EgoData msg_ego_data =
-      buildEgoData(object.header, object.pose, rotateIntoActorFrame(object.twist.linear, object.pose.orientation),
-                   object.twist.angular.z, rotateIntoActorFrame(object.accel.linear, object.pose.orientation), object.id,
-                   object.shape, convertClassification(object.classification));
+void CarlaConverter::publishCam(const std::string& actor_name, const pi::Object& object) {
+  sm::SolidPrimitive shape;
+  shape.type = sm::SolidPrimitive::BOX;
+  shape.dimensions = {oa::getLength(object), oa::getWidth(object), oa::getHeight(object)};
+  const uint8_t classification = oa::getClassWithHighestProbability(object).type;
+
+  // the object is the center of its bounding box, but buildEgoData takes the pose of a vehicle on the ground, as
+  // odometry gives it
+  gm::Pose pose = oa::getPose(object);
+  if (classification != pi::ObjectClassification::PEDESTRIAN) pose.position.z -= shape.dimensions[2] / 2.0;
+
+  // velocity and acceleration are longitudinal and lateral already, as EgoData takes them
+  gm::Vector3 velocity;
+  velocity.x = oa::getVelLon(object);
+  velocity.y = oa::getVelLat(object);
+  gm::Vector3 acceleration;
+  acceleration.x = oa::getAccLon(object);
+  acceleration.y = oa::getAccLat(object);
+
+  const pi::EgoData msg_ego_data = buildEgoData(object.state.header, pose, velocity, oa::getYawRate(object), acceleration,
+                                                static_cast<pi::EgoData::_vehicle_id_type>(object.id), shape, classification);
 
   Publisher<etsi_cam::CAM>& pub_etsi_cam = pub_etsi_cam_map_[actor_name];
   if (!pub_etsi_cam) pub_etsi_cam = this->create_publisher<etsi_cam::CAM>("~/" + actor_name + "/etsi_cam", 1);
@@ -813,15 +792,15 @@ void CarlaConverter::removeUnusedCamPublishers() {
   }
 }
 
-void CarlaConverter::objectsCallback(const dom::ObjectArray::ConstSharedPtr msg) {
-  pi::ObjectList msg_object_list_ = CarlaConverter::convertObjectArray(msg);
+void CarlaConverter::objectsCallback(const pi::ObjectList::ConstSharedPtr msg) {
+  pi::ObjectList msg_object_list_ = CarlaConverter::convertObjectList(msg);
 
   // publish object_list in carla_map frame
   pub_objects_carla_map_->publish(msg_object_list_);
 
   // publish the CAMs of cam_actors and vehicles selected via cam_penetration_rate
-  for (const dom::Object& object : msg->objects) {
-    const auto cam_sender = cam_senders_.find(object.id);
+  for (const pi::Object& object : msg_object_list_.objects) {
+    const auto cam_sender = cam_senders_.find(static_cast<cm::CarlaActorInfo::_id_type>(object.id));
     if (cam_sender != cam_senders_.end()) publishCam(cam_sender->second, object);
   }
 
@@ -848,7 +827,7 @@ void CarlaConverter::objectsCallback(const dom::ObjectArray::ConstSharedPtr msg)
   }
 }
 
-void CarlaConverter::cpmObjectsCallback(const dom::ObjectArray::ConstSharedPtr msg, std::string actor_name) {
+void CarlaConverter::cpmObjectsCallback(const pi::ObjectList::ConstSharedPtr msg, std::string actor_name) {
   // skip until the CARLA id of the actor, which is its station id, is known from vehicle_info or the actor list
   const auto ego_id = ego_id_map_.find(actor_name);
   if (ego_id == ego_id_map_.end() || ego_id->second == 0) {
@@ -866,7 +845,7 @@ void CarlaConverter::cpmObjectsCallback(const dom::ObjectArray::ConstSharedPtr m
     return;
   }
 
-  pi::ObjectList msg_object_list = CarlaConverter::convertObjectArray(msg);
+  pi::ObjectList msg_object_list = CarlaConverter::convertObjectList(msg);
 
   // Set fixed sensor ID and remove the actor's own entry, same as for the ground-truth object_list_actors_ path
   for (auto& object : msg_object_list.objects) {
@@ -897,8 +876,8 @@ void CarlaConverter::cpmObjectsCallback(const dom::ObjectArray::ConstSharedPtr m
   }
 }
 
-void CarlaConverter::customObjectsCallback(const dom::ObjectArray::ConstSharedPtr msg, std::string topic_name) {
-  pi::ObjectList msg_object_list_ = CarlaConverter::convertObjectArray(msg);
+void CarlaConverter::customObjectsCallback(const pi::ObjectList::ConstSharedPtr msg, std::string topic_name) {
+  pi::ObjectList msg_object_list_ = CarlaConverter::convertObjectList(msg);
   pi::ObjectList msg_object_list_transformed;
 
   // transform the object_list from carla_map to topic frame if possible
@@ -997,52 +976,34 @@ void CarlaConverter::dynamicObjectListCpmCallback(const pi::ObjectList::ConstSha
   }
 }
 
-pi::ObjectList CarlaConverter::convertObjectArray(const dom::ObjectArray::ConstSharedPtr msg) {
-  // map the objects from the CARLA format to the perception_msgs format
+pi::ObjectList CarlaConverter::convertObjectList(const pi::ObjectList::ConstSharedPtr msg) {
+  // the bridge publishes HEXAMOTION states of the bounding box centers with their classification; add the existence
+  // probability, the sensor id and the configured variances
   pi::ObjectList msg_object_list_;
   msg_object_list_.header = msg->header;
 
-  for (size_t i = 0; i < msg->objects.size(); i++) {
-    // only add classified objects
-    if (!msg->objects[i].object_classified) continue;
+  for (const pi::Object& object : msg->objects) {
+    // only add classified objects of the supported state model
+    if (object.state.classifications.empty() || object.state.model_id != pi::HEXAMOTION::MODEL_ID) continue;
+    const uint8_t classification = oa::getClassWithHighestProbability(object).type;
 
     for (const auto& actor_name : ego_data_actors_) {
       // only continue if ego_info_set_
       if (!ego_info_set_map_[actor_name]) continue;
 
       // get shape and classification from actor_name vehicle
-      if (static_cast<uint32_t>(ego_id_map_[actor_name]) == msg->objects[i].id) {
-        ego_shape_map_[actor_name] = msg->objects[i].shape;
-        ego_classification_map_[actor_name] = convertClassification(msg->objects[i].classification);
+      if (static_cast<uint64_t>(ego_id_map_[actor_name]) == object.id) {
+        sm::SolidPrimitive shape;
+        shape.type = sm::SolidPrimitive::BOX;
+        shape.dimensions = {oa::getLength(object), oa::getWidth(object), oa::getHeight(object)};
+        ego_shape_map_[actor_name] = shape;
+        ego_classification_map_[actor_name] = classification;
         ego_shape_set_map_[actor_name] = true;
       }
     }
 
-    pi::Object objectTemp;
-    objectTemp.id = msg->objects[i].id;
+    pi::Object objectTemp = object;
     objectTemp.existence_probability = 1.0;  // always 1.0 as source is CARLA
-
-    // get yaw angle
-    double roll = 0.0;
-    double pitch = 0.0;
-    double yaw = 0.0;
-    tf2::Quaternion quat_tf;
-    tf2::fromMsg(msg->objects[i].pose.orientation, quat_tf);
-    tf2::Matrix3x3 matrix(quat_tf);
-    matrix.getRPY(roll, pitch, yaw);
-
-    // fill state
-    oa::initializeState(objectTemp, pi::HEXAMOTION::MODEL_ID);
-    objectTemp.state.header = msg->objects[i].header;
-    oa::setPose(objectTemp.state, msg->objects[i].pose);
-    oa::setVelocityXYZYaw(objectTemp.state, msg->objects[i].twist.linear, yaw);
-    oa::setAccelerationXYZYaw(objectTemp.state, msg->objects[i].accel.linear, yaw);
-    oa::setRollRate(objectTemp.state, msg->objects[i].twist.angular.x);
-    oa::setPitchRate(objectTemp.state, msg->objects[i].twist.angular.y);
-    oa::setYawRate(objectTemp.state, msg->objects[i].twist.angular.z);
-    oa::setLength(objectTemp, msg->objects[i].shape.dimensions[0]);
-    oa::setWidth(objectTemp, msg->objects[i].shape.dimensions[1]);
-    oa::setHeight(objectTemp, msg->objects[i].shape.dimensions[2]);
 
     // fill variances
     oa::setContinuousStateCovarianceAt(objectTemp, pi::HEXAMOTION::X, pi::HEXAMOTION::X, pos_variances_);
@@ -1063,18 +1024,7 @@ pi::ObjectList CarlaConverter::convertObjectArray(const dom::ObjectArray::ConstS
     oa::setContinuousStateCovarianceAt(objectTemp, pi::HEXAMOTION::HEIGHT, pi::HEXAMOTION::HEIGHT, pos_variances_);
 
     // global object list: Sensor ID 0
-    objectTemp.state.sensor_id.push_back(0);
-
-    objectTemp.state.classifications.resize(1);
-    objectTemp.state.classifications[0].probability = 1.0;  // always 1.0 as source is CARLA
-    objectTemp.state.classifications[0].type = convertClassification(msg->objects[i].classification);
-
-    // set z for vehicles to center
-    if (objectTemp.state.classifications[0].type != pi::ObjectClassification::PEDESTRIAN) {
-      oa::setZ(objectTemp, msg->objects[i].pose.position.z + msg->objects[i].shape.dimensions[2] / 2.0, false);
-    }
-
-    objectTemp.state.reference_point.value = pi::ObjectReferencePoint::GEOMETRIC_CENTER;
+    objectTemp.state.sensor_id = {0};
 
     msg_object_list_.objects.push_back(objectTemp);
   }
