@@ -178,6 +178,13 @@ class CarlaConverter : public rclcpp::Node {
   void publishCam(const std::string& actor_name, const dom::Object& object);
 
   /**
+   * @brief Removes the CAM publishers of actors that no longer send CAMs, e.g. despawned vehicles or vehicles no longer
+   *        selected via cam_penetration_rate. Publishers of cam_actors are kept, so that their topics stay across
+   *        respawns.
+   */
+  void removeUnusedCamPublishers();
+
+  /**
    * @brief Stores the latest IMU linear acceleration for the given actor
    *
    * @param msg incoming IMU message

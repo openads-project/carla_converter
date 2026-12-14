@@ -445,6 +445,7 @@ void CarlaConverter::actorListCallback(const cm::CarlaActorList::ConstSharedPtr 
   if (cam_penetration_rate_ < 0.0) {
     cam_senders_ = std::move(cam_senders);
     cam_penetration_actors_.clear();
+    removeUnusedCamPublishers();
     return;
   }
 
@@ -467,6 +468,7 @@ void CarlaConverter::actorListCallback(const cm::CarlaActorList::ConstSharedPtr 
     selected.insert(actor_name);
   }
   cam_senders_ = std::move(cam_senders);
+  removeUnusedCamPublishers();
 
   if (selected != cam_penetration_actors_) {
     ROS_LOG_STREAM(INFO, n_cam_actors + selected.size() << " of " << n_vehicles << " vehicles send CAMs (cam_penetration_rate: "
@@ -789,6 +791,20 @@ void CarlaConverter::publishCam(const std::string& actor_name, const dom::Object
   }
 }
 
+void CarlaConverter::removeUnusedCamPublishers() {
+  std::set<std::string> cam_sender_names;
+  for (const auto& cam_sender : cam_senders_) cam_sender_names.insert(cam_sender.second);
+
+  for (auto it = pub_etsi_cam_map_.begin(); it != pub_etsi_cam_map_.end();) {
+    if (cam_sender_names.count(it->first) > 0 || cam_actors_.count(it->first) > 0) {
+      ++it;
+      continue;
+    }
+    ROS_LOG_STREAM(DEBUG, "Removing CAM publisher of actor '" << it->first << "', as it no longer sends CAMs");
+    it = pub_etsi_cam_map_.erase(it);
+  }
+}
+
 void CarlaConverter::objectsCallback(const dom::ObjectArray::ConstSharedPtr msg) {
   pi::ObjectList msg_object_list_ = CarlaConverter::convertObjectArray(msg);
 
@@ -825,16 +841,25 @@ void CarlaConverter::objectsCallback(const dom::ObjectArray::ConstSharedPtr msg)
 }
 
 void CarlaConverter::cpmObjectsCallback(const dom::ObjectArray::ConstSharedPtr msg, std::string actor_name) {
+  // skip until the CARLA id of the actor, which is its station id, is known from vehicle_info or the actor list
+  const auto ego_id = ego_id_map_.find(actor_name);
+  if (ego_id == ego_id_map_.end() || ego_id->second == 0) {
+    RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 10000,
+                         "Skip CPM for actor '%s': CARLA id not known yet (from '/carla/%s/vehicle_info' or '%s')",
+                         actor_name.c_str(), actor_name.c_str(), kCarlaActorListTopic.c_str());
+    return;
+  }
+  const cm::CarlaEgoVehicleInfo::_id_type station_id = ego_id->second;
+
   pi::ObjectList msg_object_list = CarlaConverter::convertObjectArray(msg);
 
   // Set fixed sensor ID and remove the actor's own entry, same as for the ground-truth object_list_actors_ path
   for (auto& object : msg_object_list.objects) {
-    object.state.sensor_id[0] = ego_id_map_[actor_name];
+    object.state.sensor_id[0] = station_id;
   }
-  msg_object_list.objects.erase(
-      std::remove_if(msg_object_list.objects.begin(), msg_object_list.objects.end(),
-                     [this, actor_name](const pi::Object& obj) { return obj.id == ego_id_map_[actor_name]; }),
-      msg_object_list.objects.end());
+  msg_object_list.objects.erase(std::remove_if(msg_object_list.objects.begin(), msg_object_list.objects.end(),
+                                               [station_id](const pi::Object& obj) { return obj.id == station_id; }),
+                                msg_object_list.objects.end());
 
   // transform the object_list from its source frame to the actor_name frame
   pi::ObjectList msg_object_list_transformed;
@@ -844,7 +869,7 @@ void CarlaConverter::cpmObjectsCallback(const dom::ObjectArray::ConstSharedPtr m
   if (pub_cpm == pub_etsi_cpm_map_.end()) return;
 
   try {
-    etsi_cpm::CollectivePerceptionMessage msg_cpm = convertObjectListCpm(msg_object_list_transformed, ego_id_map_[actor_name]);
+    etsi_cpm::CollectivePerceptionMessage msg_cpm = convertObjectListCpm(msg_object_list_transformed, station_id);
     pub_cpm->second->publish(msg_cpm);
   } catch (const std::exception& e) {
     if (this->now() - last_cpm_msg_ > rclcpp::Duration(1, 0)) {
