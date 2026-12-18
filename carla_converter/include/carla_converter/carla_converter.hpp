@@ -124,7 +124,7 @@ class CarlaConverter : public rclcpp::Node {
    * @brief Periodically scans all active topics and subscribes to
    *        - any new object list topic of the CARLA ROS bridge (under /carla/, outside the converter's namespace),
    *          except /carla/objects, /carla/<actor_name>/objects and /carla/<actor_name>/object_list of
-   *          object_list_actors, whose ~/<actor_name>/object_list is already published
+   *          object_list_actors, which is subscribed in setup() as the source of ~/<actor_name>/object_list
    *        - if cpm_topic_pattern is set, any other ObjectList topic matching that pattern, except
    *          ~/<actor_name>/object_list of cpm_actors
    */
@@ -218,15 +218,43 @@ class CarlaConverter : public rclcpp::Node {
   void odometryCallback(const nm::Odometry::ConstSharedPtr msg, std::string actor_name);
 
   /**
-   * @brief Converts the global CARLA object list and publishes per-actor transformed object lists, as well as the
-   *        CAMs of cam_actors and vehicles selected via cam_penetration_rate
+   * @brief Converts the global CARLA object list and publishes it as ~/<actor_name>/object_list of each actor from
+   *        object_list_actors without a published own object list, as well as the CAMs of cam_actors and vehicles
+   *        selected via cam_penetration_rate
    *
    * @param msg incoming ObjectList message
    */
   void objectsCallback(const pi::ObjectList::ConstSharedPtr msg);
 
   /**
-   * @brief Converts the ideal object sensor ObjectList of an actor from cpm_actors (/carla/<actor_name>/object_list)
+   * @brief Converts the own object list of an actor from object_list_actors (/carla/<actor_name>/object_list), e.g. of an
+   *        object sensor, and publishes it as ~/<actor_name>/object_list instead of the objects of /carla/objects
+   *
+   * @param msg incoming ObjectList message
+   * @param actor_name name of the CARLA actor
+   */
+  void actorObjectsCallback(const pi::ObjectList::ConstSharedPtr msg, std::string actor_name);
+
+  /**
+   * @brief Checks whether the own object list /carla/<actor_name>/object_list of an actor from object_list_actors is
+   *        published, and logs when the source of ~/<actor_name>/object_list changes
+   *
+   * @param actor_name name of the CARLA actor
+   * @return true if the own object list is the source of ~/<actor_name>/object_list, false if /carla/objects is
+   */
+  bool usesOwnObjectList(const std::string& actor_name);
+
+  /**
+   * @brief Sets the sensor id of the objects to the CARLA id of the actor, removes the actor itself, transforms the
+   *        objects into the actor frame and publishes them as ~/<actor_name>/object_list
+   *
+   * @param msg_object_list converted ObjectList
+   * @param actor_name name of the CARLA actor
+   */
+  void publishActorObjectList(pi::ObjectList msg_object_list, const std::string& actor_name);
+
+  /**
+   * @brief Converts the own object list of an actor from cpm_actors (/carla/<actor_name>/object_list)
    *        to a CPM and publishes it
    *
    * @param msg incoming ObjectList message
@@ -384,7 +412,11 @@ class CarlaConverter : public rclcpp::Node {
   std::map<std::string, Subscriber<cm::CarlaEgoVehicleStatus>> sub_vehicle_status_map_;
   std::map<std::string, Subscriber<cm::CarlaEgoVehicleInfo>> sub_vehicle_info_map_;
   std::map<std::string, Subscriber<pi::ObjectList>> sub_custom_objects_map_;
+  std::map<std::string, Subscriber<pi::ObjectList>> sub_actor_objects_map_;
   std::map<std::string, Subscriber<pi::ObjectList>> sub_cpm_objects_map_;
+
+  // whether the own object list is the source of ~/<actor_name>/object_list, per actor from object_list_actors
+  std::map<std::string, bool> actor_uses_own_object_list_;
   std::map<std::string, Subscriber<pi::ObjectList>> sub_dynamic_cpm_map_;
 
   // last station id per topic matching cpm_topic_pattern

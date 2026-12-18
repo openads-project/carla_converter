@@ -25,13 +25,14 @@ CarlaConverter::CarlaConverter() : Node("carla_converter") {
                                 "independent of the other actor lists. Leave empty to publish no CAMs for named actors.",
                                 false, false, true);
   this->declareAndLoadParameter("object_list_actors", object_list_actors_string_,
-                                "Comma-separated role names of the actors to publish all objects of /carla/objects for, "
-                                "transformed into the actor frame (~/<actor_name>/object_list)",
+                                "Comma-separated role names of the actors to publish an object list for, transformed into "
+                                "the actor frame (~/<actor_name>/object_list): the actor's own object list "
+                                "/carla/<actor_name>/object_list if published, otherwise all objects of /carla/objects",
                                 false, false, true);
   this->declareAndLoadParameter("cpm_actors", cpm_actors_string_,
                                 "Comma-separated role names of the actors to publish CPMs for (~/<actor_name>/cpm), "
-                                "independent of the other actor lists. Each CPM contains the objects of the actor's "
-                                "ideal object sensor /carla/<actor_name>/object_list.",
+                                "independent of the other actor lists. Each CPM contains the objects of the actor's own "
+                                "object list /carla/<actor_name>/object_list.",
                                 false, false, true);
   this->declareAndLoadParameter("cpm_topic_pattern", cpm_topic_pattern_,
                                 "Regex of further ObjectList topics to publish CPMs for (a trailing object_list is replaced "
@@ -198,6 +199,11 @@ void CarlaConverter::setup() {
       CarlaConverter::vehicleInfoCallback(msg, actor_name);
     };
   };
+  auto actorObjectsArgCallback = [this](const std::string& actor_name) {
+    return [this, actor_name](const pi::ObjectList::ConstSharedPtr msg) -> void {
+      CarlaConverter::actorObjectsCallback(msg, actor_name);
+    };
+  };
   auto cpmObjectsArgCallback = [this](const std::string& actor_name) {
     return [this, actor_name](const pi::ObjectList::ConstSharedPtr msg) -> void {
       CarlaConverter::cpmObjectsCallback(msg, actor_name);
@@ -265,11 +271,17 @@ void CarlaConverter::setup() {
     // save publisher in map with actor_name as key
     pub_objects_map_.insert({actor_name, pub_objects});
 
-    ROS_LOG_STREAM(INFO, "Subscribed /carla object topics for actor " << actor_name << " and publishing '"
-                                                                      << pub_objects->get_topic_name() << "'");
+    // the actor's own object list replaces the objects of /carla/objects while it is published
+    Subscriber<pi::ObjectList> sub_actor_objects = this->create_subscription<pi::ObjectList>(
+        "/carla/" + actor_name + "/object_list", 1, actorObjectsArgCallback(actor_name));
+    sub_actor_objects_map_.insert({actor_name, sub_actor_objects});
+
+    ROS_LOG_STREAM(INFO, "Publishing '" << pub_objects->get_topic_name() << "' for actor " << actor_name << " from '"
+                                        << sub_actor_objects->get_topic_name() << "' if published, otherwise from '"
+                                        << kCarlaObjectsTopic << "'");
   }
 
-  // setup CPM subscriber and publisher for cpm_actors_, sourced from the actor's own ideal object sensor
+  // setup CPM subscriber and publisher for cpm_actors_, sourced from the actor's own object list
   // (/carla/<actor_name>/object_list). Topics matching cpm_topic_pattern are the other CPM source.
   for (const std::string& actor_name : cpm_actors_) {
     Publisher<etsi_cpm::CollectivePerceptionMessage> pub_cpm =
@@ -476,8 +488,8 @@ void CarlaConverter::subscribeCustomTopics() {
       // skip if topic is already subscribed
       if (sub_custom_objects_map_.find(topic_name) != sub_custom_objects_map_.end()) continue;
 
-      // skip /carla/<actor>/object_list of object_list_actors, whose ~/<actor>/object_list already carries all objects
-      // of /carla/objects
+      // skip /carla/<actor>/object_list of object_list_actors, which is subscribed in setup() as the source of
+      // ~/<actor>/object_list
       const std::string actor_name = topic_name.substr(0, topic_name.rfind('/'));
       if (topic_name == actor_name + "/object_list" &&
           std::find(object_list_actors_.begin(), object_list_actors_.end(), actor_name) != object_list_actors_.end()) {
@@ -801,26 +813,49 @@ void CarlaConverter::objectsCallback(const pi::ObjectList::ConstSharedPtr msg) {
     if (cam_sender != cam_senders_.end()) publishCam(cam_sender->second, object);
   }
 
-  // iterate over each actor_name
-  for (std::string& actor_name : object_list_actors_) {
-    pi::ObjectList msg_object_list_copy = msg_object_list_;
+  // publish all objects for the actors whose own object list is not published
+  for (const std::string& actor_name : object_list_actors_) {
+    if (usesOwnObjectList(actor_name)) continue;
+    publishActorObjectList(msg_object_list_, actor_name);
+  }
+}
 
-    // Set increasing sensor ID per role name. As `ego_data_actors_` doesnt change, this assigns a fixed sensor ID to each role.
-    for (auto& object : msg_object_list_copy.objects) {
-      object.state.sensor_id[0] = ego_id_map_[actor_name];
-    }
+void CarlaConverter::actorObjectsCallback(const pi::ObjectList::ConstSharedPtr msg, std::string actor_name) {
+  if (!usesOwnObjectList(actor_name)) return;
+  publishActorObjectList(CarlaConverter::convertObjectList(msg), actor_name);
+}
 
-    // remove element with the actor_name id
-    msg_object_list_copy.objects.erase(
-        std::remove_if(msg_object_list_copy.objects.begin(), msg_object_list_copy.objects.end(),
-                       [this, actor_name](const pi::Object& obj) { return obj.id == ego_id_map_[actor_name]; }),
-        msg_object_list_copy.objects.end());
+bool CarlaConverter::usesOwnObjectList(const std::string& actor_name) {
+  const auto sub_actor_objects = sub_actor_objects_map_.find(actor_name);
+  const bool uses_own_object_list =
+      sub_actor_objects != sub_actor_objects_map_.end() && sub_actor_objects->second->get_publisher_count() > 0;
 
-    // transform the object_list from carla_map to actor_name frame
-    pi::ObjectList msg_object_list_transformed;
-    if (CarlaConverter::transformFrame(msg_object_list_copy, msg_object_list_transformed, actor_name)) {
-      pub_objects_map_[actor_name]->publish(msg_object_list_transformed);
-    }
+  // log when the source changes, starting from /carla/objects
+  bool& used_own_object_list = actor_uses_own_object_list_[actor_name];
+  if (uses_own_object_list != used_own_object_list) {
+    used_own_object_list = uses_own_object_list;
+    RCLCPP_INFO(this->get_logger(), "Publishing '%s' from '%s'", pub_objects_map_[actor_name]->get_topic_name(),
+                uses_own_object_list ? sub_actor_objects->second->get_topic_name() : kCarlaObjectsTopic.c_str());
+  }
+  return uses_own_object_list;
+}
+
+void CarlaConverter::publishActorObjectList(pi::ObjectList msg_object_list, const std::string& actor_name) {
+  // Set increasing sensor ID per role name. As `ego_data_actors_` doesnt change, this assigns a fixed sensor ID to each role.
+  for (auto& object : msg_object_list.objects) {
+    object.state.sensor_id[0] = ego_id_map_[actor_name];
+  }
+
+  // remove element with the actor_name id
+  msg_object_list.objects.erase(
+      std::remove_if(msg_object_list.objects.begin(), msg_object_list.objects.end(),
+                     [this, actor_name](const pi::Object& obj) { return obj.id == ego_id_map_[actor_name]; }),
+      msg_object_list.objects.end());
+
+  // transform the object_list from its source frame to actor_name frame
+  pi::ObjectList msg_object_list_transformed;
+  if (CarlaConverter::transformFrame(msg_object_list, msg_object_list_transformed, actor_name)) {
+    pub_objects_map_[actor_name]->publish(msg_object_list_transformed);
   }
 }
 

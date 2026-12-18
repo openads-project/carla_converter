@@ -43,11 +43,11 @@ flowchart LR
 | `/carla/traffic_lights/status` | `carla_msgs/msg/CarlaTrafficLightStatusList` | Global traffic light status |
 | `/carla/world_info` | `carla_msgs/msg/CarlaWorldInfo` | CARLA world/map info |
 | `"/carla/" + actor_name + "/vehicle_info"` | `carla_msgs/msg/CarlaEgoVehicleInfo` | Vehicle metadata for actors from `ego_data_actors` and `object_list_actors` |
-| `"/carla/" + actor_name + "/object_list"` | `perception_msgs/msg/ObjectList` | Objects of the actor's ideal object sensor (`sensor.pseudo.ideal_objects` with id `object_list`), for each actor from `cpm_actors` |
+| `"/carla/" + actor_name + "/object_list"` | `perception_msgs/msg/ObjectList` | Own object list of the actor from any source, e.g. a sensor with id `object_list`, for each actor from `object_list_actors`, whose `~/<actor_name>/object_list` it is the source of while published, and from `cpm_actors` |
 | `"/carla/" + actor_name + "/odometry"` | `nav_msgs/msg/Odometry` | Odometry for each actor from `ego_data_actors` |
 | `"/carla/" + actor_name + "/vehicle_status"` | `carla_msgs/msg/CarlaEgoVehicleStatus` | Vehicle status for each actor from `ego_data_actors` |
 | `"/carla/" + actor_name + "/imu"` | `sensor_msgs/msg/Imu` | IMU data for each actor from `ego_data_actors` |
-| `"/carla/" + topic_name` | `perception_msgs/msg/ObjectList` | Custom object list topics of the CARLA ROS bridge that are subscribed and converted automatically, e.g. `/carla/<actor_name>/ideal_objects`. Skipped: `/carla/<actor_name>/objects` and `/carla/<actor_name>/object_list` of `object_list_actors`, whose `~/<actor_name>/object_list` is published already |
+| `"/carla/" + topic_name` | `perception_msgs/msg/ObjectList` | Custom object list topics of the CARLA ROS bridge that are subscribed and converted automatically, e.g. `/carla/<actor_name>/ideal_objects`. Skipped: `/carla/<actor_name>/objects` and `/carla/<actor_name>/object_list` of `object_list_actors`, which is the source of their `~/<actor_name>/object_list` |
 | `topic.first` | `perception_msgs/msg/ObjectList` | Any other object list topic matching `cpm_topic_pattern`, except `~/<actor_name>/object_list` of `cpm_actors`, is subscribed and converted to CPM automatically |
 
 #### Published Topics
@@ -57,7 +57,7 @@ flowchart LR
 | `~/object_list` | `perception_msgs/msg/ObjectList` | Output topic for converted object list |
 | `~/traffic_lights` | `perception_msgs/msg/ObjectList` | Output topic for converted traffic lights |
 | `~/map_info` | `std_msgs/msg/String` | Output topic for map info |
-| `"~/" + actor_name + "/object_list"` | `perception_msgs/msg/ObjectList` | All objects of `/carla/objects` except the actor itself, transformed into the actor frame, for each actor from `object_list_actors` |
+| `"~/" + actor_name + "/object_list"` | `perception_msgs/msg/ObjectList` | Objects of the actor's own object list `/carla/<actor_name>/object_list` if published, otherwise all objects of `/carla/objects`, without the actor itself and transformed into the actor frame, for each actor from `object_list_actors` |
 | `"~/" + actor_name + "/cpm"` | `etsi_its_cpm_ts_msgs/msg/CollectivePerceptionMessage` | `/carla/<actor_name>/object_list` converted to CPM for each actor from `cpm_actors` (requires simulation time to be current unix time) |
 | `"~/" + actor_name + "/ego_data"` | `perception_msgs/msg/EgoData` | Ego state for each actor from `ego_data_actors` |
 | `"~/" + topic_name` | `perception_msgs/msg/ObjectList` | Converted output for each custom object list topic |
@@ -70,8 +70,8 @@ flowchart LR
 | --- | --- | --- | --- |
 | `ego_data_actors` | `string` | `"ego_vehicle"` | Comma-separated role names of the actors to publish ego data for (~/<actor_name>/ego_data) |
 | `cam_actors` | `string` | `"ego_vehicle"` | Comma-separated role names of the actors to publish CAMs for (~/<actor_name>/etsi_cam), independent of the other actor lists. Leave empty to publish no CAMs for named actors. |
-| `object_list_actors` | `string` | `"ego_vehicle"` | Comma-separated role names of the actors to publish all objects of /carla/objects for, transformed into the actor frame (~/<actor_name>/object_list) |
-| `cpm_actors` | `string` | - | Comma-separated role names of the actors to publish CPMs for (~/<actor_name>/cpm), independent of the other actor lists. Each CPM contains the objects of the actor's ideal object sensor /carla/<actor_name>/object_list. |
+| `object_list_actors` | `string` | `"ego_vehicle"` | Comma-separated role names of the actors to publish an object list for, transformed into the actor frame (~/<actor_name>/object_list): the actor's own object list /carla/<actor_name>/object_list if published, otherwise all objects of /carla/objects |
+| `cpm_actors` | `string` | - | Comma-separated role names of the actors to publish CPMs for (~/<actor_name>/cpm), independent of the other actor lists. Each CPM contains the objects of the actor's own object list /carla/<actor_name>/object_list. |
 | `cpm_topic_pattern` | `string` | - | Regex of further ObjectList topics to publish CPMs for (a trailing object_list is replaced by cpm, otherwise /cpm is appended), e.g. relayed object lists. ~/<actor_name>/object_list of cpm_actors is skipped. Leave empty to disable. |
 | `pos_variances` | `float` | `0.0` | Position variance [m^2] |
 | `vel_variances` | `float` | `0.0` | Velocity variance [m^2/s^2] |
