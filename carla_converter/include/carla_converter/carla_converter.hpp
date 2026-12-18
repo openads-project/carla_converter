@@ -121,11 +121,12 @@ class CarlaConverter : public rclcpp::Node {
   void setup();
 
   /**
-   * @brief Periodically scans all active topics and subscribes to any new
-   *        object list topics of the CARLA ROS bridge (under /carla/, outside the converter's namespace)
-   *        not yet covered by a static subscription and, if
-   *        cpm_topic_pattern is set, any perception_msgs ObjectList topic matching
-   *        that pattern, except ~/<actor_name>/object_list of cpm_actors
+   * @brief Periodically scans all active topics and subscribes to
+   *        - any new object list topic of the CARLA ROS bridge (under /carla/, outside the converter's namespace),
+   *          except /carla/objects, /carla/<actor_name>/objects and /carla/<actor_name>/object_list of
+   *          object_list_actors, whose ~/<actor_name>/object_list is already published
+   *        - if cpm_topic_pattern is set, any other ObjectList topic matching that pattern, except
+   *          ~/<actor_name>/object_list of cpm_actors
    */
   void subscribeCustomTopics();
 
@@ -225,8 +226,8 @@ class CarlaConverter : public rclcpp::Node {
   void objectsCallback(const pi::ObjectList::ConstSharedPtr msg);
 
   /**
-   * @brief Converts a cpm_actor's own ideal object sensor ObjectList (/carla/<actor_name>/<cpm_objects_topic>)
-   *        to CPM and publishes it.
+   * @brief Converts the ideal object sensor ObjectList of an actor from cpm_actors (/carla/<actor_name>/object_list)
+   *        to a CPM and publishes it
    *
    * @param msg incoming ObjectList message
    * @param actor_name name of the CARLA actor
@@ -414,7 +415,6 @@ class CarlaConverter : public rclcpp::Node {
   std::set<std::string> cam_actors_;
   std::vector<std::string> object_list_actors_;
   std::vector<std::string> cpm_actors_;
-  std::string cpm_objects_topic_ = "v2x_objectlist";
   std::string cpm_topic_pattern_;
   std::optional<std::regex> cpm_topic_regex_;  // compiled cpm_topic_pattern, empty if not set
   double pos_variances_ = 0.0;

@@ -18,26 +18,25 @@ const std::string kCarlaWorldInfoTopic = "/carla/world_info";
 CarlaConverter::CarlaConverter() : Node("carla_converter") {
   // declare and load parameters
   this->declareAndLoadParameter("ego_data_actors", ego_data_actors_string_,
-                                "Comma-separated list of actor names to publish ego data for", false, false, true);
+                                "Comma-separated role names of the actors to publish ego data for (~/<actor_name>/ego_data)",
+                                false, false, true);
   this->declareAndLoadParameter("cam_actors", cam_actors_string_,
-                                "Comma-separated list of actor names to publish CAM messages for, independent of "
-                                "ego_data_actors. Leave empty to publish no CAMs for configured actors.",
+                                "Comma-separated role names of the actors to publish CAMs for (~/<actor_name>/etsi_cam), "
+                                "independent of the other actor lists. Leave empty to publish no CAMs for named actors.",
                                 false, false, true);
   this->declareAndLoadParameter("object_list_actors", object_list_actors_string_,
-                                "Comma-separated list of actor names to publish object lists for", false, false, true);
-  this->declareAndLoadParameter("cpm_actors", cpm_actors_string_,
-                                "Comma-separated subset of object_list_actors to publish CPM messages. Each actor's CPM is "
-                                "sourced from its own ideal object sensor topic (/carla/<actor_name>/<cpm_objects_topic>). "
-                                "Use cpm_topic_pattern instead if an actor has no such topic but publishes a custom "
-                                "object list.",
+                                "Comma-separated role names of the actors to publish all objects of /carla/objects for, "
+                                "transformed into the actor frame (~/<actor_name>/object_list)",
                                 false, false, true);
-  this->declareAndLoadParameter("cpm_objects_topic", cpm_objects_topic_,
-                                "Name of the ideal object sensor topic that cpm_actors source their CPMs from "
-                                "(/carla/<actor_name>/<cpm_objects_topic>)",
+  this->declareAndLoadParameter("cpm_actors", cpm_actors_string_,
+                                "Comma-separated role names of the actors to publish CPMs for (~/<actor_name>/cpm), "
+                                "independent of the other actor lists. Each CPM contains the objects of the actor's "
+                                "ideal object sensor /carla/<actor_name>/object_list.",
                                 false, false, true);
   this->declareAndLoadParameter("cpm_topic_pattern", cpm_topic_pattern_,
-                                "Regex matched against discovered perception_msgs/ObjectList topics; matching topics get an "
-                                "additional CPM conversion and publisher, except ~/<actor_name>/object_list of cpm_actors.",
+                                "Regex of further ObjectList topics to publish CPMs for (a trailing object_list is replaced "
+                                "by cpm, otherwise /cpm is appended), e.g. relayed object lists. ~/<actor_name>/object_list "
+                                "of cpm_actors is skipped. Leave empty to disable.",
                                 false, false, true);
   this->declareAndLoadParameter("pos_variances", pos_variances_, "Position variance [m^2]", true, false, false);
   this->declareAndLoadParameter("vel_variances", vel_variances_, "Velocity variance [m^2/s^2]", true, false, false);
@@ -179,11 +178,7 @@ void CarlaConverter::setup() {
   std::stringstream cpm_actors_ss(cpm_actors_string_);
   while (std::getline(cpm_actors_ss, actor_name, ',')) {
     actor_name.erase(std::remove_if(actor_name.begin(), actor_name.end(), isspace), actor_name.end());
-    if (actor_name.empty()) continue;
-    if (std::find(object_list_actors_.begin(), object_list_actors_.end(), actor_name) == object_list_actors_.end()) {
-      RCLCPP_WARN(this->get_logger(), "cpm_actors entry '%s' is not in object_list_actors, ignoring it", actor_name.c_str());
-      continue;
-    }
+    if (actor_name.empty() || std::find(cpm_actors_.begin(), cpm_actors_.end(), actor_name) != cpm_actors_.end()) continue;
     cpm_actors_.push_back(actor_name);
   }
 
@@ -270,24 +265,23 @@ void CarlaConverter::setup() {
     // save publisher in map with actor_name as key
     pub_objects_map_.insert({actor_name, pub_objects});
 
-    ROS_LOG_STREAM(
-        INFO, "Subscribed /carla object topics for actor " << actor_name << " and publishing ~/" << actor_name << "/object_list");
+    ROS_LOG_STREAM(INFO, "Subscribed /carla object topics for actor " << actor_name << " and publishing '"
+                                                                      << pub_objects->get_topic_name() << "'");
+  }
 
-    // additionally setup a CPM publisher for actors configured as CPM sources, sourced from that
-    // actor's own ideal object sensor topic (/carla/<actor_name>/<cpm_objects_topic>).
-    // A custom object list topic matching cpm_topic_pattern is the other supported CPM source.
-    if (std::find(cpm_actors_.begin(), cpm_actors_.end(), actor_name) != cpm_actors_.end()) {
-      Publisher<etsi_cpm::CollectivePerceptionMessage> pub_cpm =
-          this->create_publisher<etsi_cpm::CollectivePerceptionMessage>("~/" + actor_name + "/cpm", 1);
-      pub_etsi_cpm_map_.insert({actor_name, pub_cpm});
+  // setup CPM subscriber and publisher for cpm_actors_, sourced from the actor's own ideal object sensor
+  // (/carla/<actor_name>/object_list). Topics matching cpm_topic_pattern are the other CPM source.
+  for (const std::string& actor_name : cpm_actors_) {
+    Publisher<etsi_cpm::CollectivePerceptionMessage> pub_cpm =
+        this->create_publisher<etsi_cpm::CollectivePerceptionMessage>("~/" + actor_name + "/cpm", 1);
+    pub_etsi_cpm_map_.insert({actor_name, pub_cpm});
 
-      Subscriber<pi::ObjectList> sub_cpm_objects = this->create_subscription<pi::ObjectList>(
-          "/carla/" + actor_name + "/" + cpm_objects_topic_, 1, cpmObjectsArgCallback(actor_name));
-      sub_cpm_objects_map_.insert({actor_name, sub_cpm_objects});
+    Subscriber<pi::ObjectList> sub_cpm_objects =
+        this->create_subscription<pi::ObjectList>("/carla/" + actor_name + "/object_list", 1, cpmObjectsArgCallback(actor_name));
+    sub_cpm_objects_map_.insert({actor_name, sub_cpm_objects});
 
-      ROS_LOG_STREAM(INFO, "Publishing CPM for actor " << actor_name << " to ~/" << actor_name << "/cpm, sourced from '"
-                                                       << sub_cpm_objects->get_topic_name() << "'");
-    }
+    ROS_LOG_STREAM(INFO, "Publishing CPM for actor " << actor_name << " to '" << pub_cpm->get_topic_name() << "', sourced from '"
+                                                     << sub_cpm_objects->get_topic_name() << "'");
   }
 
   // create 1s timer to subscribe to custom topics
@@ -469,7 +463,7 @@ void CarlaConverter::subscribeCustomTopics() {
 
     if (topic_type == "perception_msgs/msg/ObjectList" && is_bridge_topic) {
       // skip the global feed and the per-actor object sensors (/carla/<actor>/objects); other object lists
-      // such as /carla/<actor>/v2x_objectlist are converted to ~/<actor>/...
+      // such as /carla/<actor>/object_list or /carla/<actor>/ideal_objects are converted to ~/<actor>/...
       static const std::regex pattern_objects("/carla/.*\\/objects");
       if (topic_name == kCarlaObjectsTopic || std::regex_match(topic_name, pattern_objects)) continue;
 
@@ -481,6 +475,14 @@ void CarlaConverter::subscribeCustomTopics() {
 
       // skip if topic is already subscribed
       if (sub_custom_objects_map_.find(topic_name) != sub_custom_objects_map_.end()) continue;
+
+      // skip /carla/<actor>/object_list of object_list_actors, whose ~/<actor>/object_list already carries all objects
+      // of /carla/objects
+      const std::string actor_name = topic_name.substr(0, topic_name.rfind('/'));
+      if (topic_name == actor_name + "/object_list" &&
+          std::find(object_list_actors_.begin(), object_list_actors_.end(), actor_name) != object_list_actors_.end()) {
+        continue;
+      }
 
       Subscriber<pi::ObjectList> sub_custom_objects =
           this->create_subscription<pi::ObjectList>("/carla/" + topic_name, 1, customObjectsArgCallback(topic_name));
@@ -498,16 +500,11 @@ void CarlaConverter::subscribeCustomTopics() {
       // skip if topic is already subscribed
       if (sub_dynamic_cpm_map_.find(topic_name) != sub_dynamic_cpm_map_.end()) continue;
 
-      // skip actors already converted to CPM directly via cpm_actors
-      bool is_own_cpm_topic = false;
-      for (const auto& entry : pub_etsi_cpm_map_) {
-        auto pub_objects_it = pub_objects_map_.find(entry.first);
-        if (pub_objects_it != pub_objects_map_.end() && pub_objects_it->second->get_topic_name() == topic_name) {
-          is_own_cpm_topic = true;
-          break;
-        }
-      }
-      if (is_own_cpm_topic) continue;
+      // skip ~/<actor>/object_list of cpm_actors, which already send their CPMs
+      const bool is_cpm_actor_topic = std::any_of(cpm_actors_.begin(), cpm_actors_.end(), [&](const std::string& actor_name) {
+        return topic_name == own_namespace + actor_name + "/object_list";
+      });
+      if (is_cpm_actor_topic) continue;
 
       // match against the configured pattern
       if (!std::regex_match(topic_name, *cpm_topic_regex_)) continue;
