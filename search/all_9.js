@@ -12,7 +12,8 @@ var searchData=
   ['pub_5fobjects_5fcarla_5fmap_5f_9',['pub_objects_carla_map_',['../classcarla__converter_1_1CarlaConverter.html#a2e98529f7836a9b2de1cfc4bb46dbedf',1,'carla_converter::CarlaConverter']]],
   ['pub_5fobjects_5fmap_5f_10',['pub_objects_map_',['../classcarla__converter_1_1CarlaConverter.html#a7346ba9e83d5b2d8ae5263b6e5b5ac00',1,'carla_converter::CarlaConverter']]],
   ['pub_5ftraffic_5flights_5fcarla_5fmap_5f_11',['pub_traffic_lights_carla_map_',['../classcarla__converter_1_1CarlaConverter.html#af8fc798725a2c13b9e892e1321f09622',1,'carla_converter::CarlaConverter']]],
-  ['publishcam_12',['publishCam',['../classcarla__converter_1_1CarlaConverter.html#ad304650cad54ff6a7fe38611089acfcf',1,'carla_converter::CarlaConverter']]],
-  ['publisher_13',['Publisher',['../carla__converter_8hpp.html#a24cee0c99bc6242c42c0c0a7ab73f9b8',1,'carla_converter.hpp']]],
-  ['publishtrafficlights_14',['publishTrafficLights',['../classcarla__converter_1_1CarlaConverter.html#a61a560e74071403baa87bf692d0aed8b',1,'carla_converter::CarlaConverter']]]
+  ['publishactorobjectlist_12',['publishActorObjectList',['../classcarla__converter_1_1CarlaConverter.html#a30e38a5ce4e332d21dc5886c63bc4b50',1,'carla_converter::CarlaConverter']]],
+  ['publishcam_13',['publishCam',['../classcarla__converter_1_1CarlaConverter.html#ad304650cad54ff6a7fe38611089acfcf',1,'carla_converter::CarlaConverter']]],
+  ['publisher_14',['Publisher',['../carla__converter_8hpp.html#a24cee0c99bc6242c42c0c0a7ab73f9b8',1,'carla_converter.hpp']]],
+  ['publishtrafficlights_15',['publishTrafficLights',['../classcarla__converter_1_1CarlaConverter.html#a61a560e74071403baa87bf692d0aed8b',1,'carla_converter::CarlaConverter']]]
 ];

@@ -28,7 +28,7 @@
  <tbody>
  <tr id="projectrow">
   <td id="projectalign">
-   <div id="projectname">carla_converter<span id="projectnumber">&#160;v1.5.0</span>
+   <div id="projectname">carla_converter<span id="projectnumber">&#160;v1.5.1</span>
    </div>
   </td>
  </tr>
@@ -152,21 +152,21 @@ Variables</h2></td></tr>
 </dl>
 <dl class="section return"><dt>Returns</dt><dd>matching perception traffic light state, or unknown if unsupported </dd></dl>
 
-<p class="definition">Definition at line <a class="el" href="carla__converter_8cpp_source.html#l00592">592</a> of file <a class="el" href="carla__converter_8cpp_source.html">carla_converter.cpp</a>.</p>
-<div class="fragment"><div class="line"><span class="lineno">  592</span>                                                   {</div>
-<div class="line"><span class="lineno">  593</span>  <span class="keywordflow">switch</span> (status_carla) {</div>
-<div class="line"><span class="lineno">  594</span>    <span class="keywordflow">case</span> carla_msgs::msg::CarlaTrafficLightStatus::RED:</div>
-<div class="line"><span class="lineno">  595</span>      <span class="keywordflow">return</span> pi::TRAFFICLIGHT::STATE_RED;</div>
-<div class="line"><span class="lineno">  596</span>    <span class="keywordflow">case</span> carla_msgs::msg::CarlaTrafficLightStatus::YELLOW:</div>
-<div class="line"><span class="lineno">  597</span>      <span class="keywordflow">return</span> pi::TRAFFICLIGHT::STATE_YELLOW;</div>
-<div class="line"><span class="lineno">  598</span>    <span class="keywordflow">case</span> carla_msgs::msg::CarlaTrafficLightStatus::GREEN:</div>
-<div class="line"><span class="lineno">  599</span>      <span class="keywordflow">return</span> pi::TRAFFICLIGHT::STATE_GREEN;</div>
-<div class="line"><span class="lineno">  600</span>    <span class="keywordflow">case</span> carla_msgs::msg::CarlaTrafficLightStatus::UNKNOWN:</div>
-<div class="line"><span class="lineno">  601</span>      <span class="keywordflow">return</span> pi::TRAFFICLIGHT::STATE_UNKNOWN;</div>
-<div class="line"><span class="lineno">  602</span>    <span class="keywordflow">default</span>:</div>
-<div class="line"><span class="lineno">  603</span>      <span class="keywordflow">return</span> pi::TRAFFICLIGHT::STATE_UNKNOWN;</div>
-<div class="line"><span class="lineno">  604</span>  }</div>
-<div class="line"><span class="lineno">  605</span>}</div>
+<p class="definition">Definition at line <a class="el" href="carla__converter_8cpp_source.html#l00601">601</a> of file <a class="el" href="carla__converter_8cpp_source.html">carla_converter.cpp</a>.</p>
+<div class="fragment"><div class="line"><span class="lineno">  601</span>                                                   {</div>
+<div class="line"><span class="lineno">  602</span>  <span class="keywordflow">switch</span> (status_carla) {</div>
+<div class="line"><span class="lineno">  603</span>    <span class="keywordflow">case</span> carla_msgs::msg::CarlaTrafficLightStatus::RED:</div>
+<div class="line"><span class="lineno">  604</span>      <span class="keywordflow">return</span> pi::TRAFFICLIGHT::STATE_RED;</div>
+<div class="line"><span class="lineno">  605</span>    <span class="keywordflow">case</span> carla_msgs::msg::CarlaTrafficLightStatus::YELLOW:</div>
+<div class="line"><span class="lineno">  606</span>      <span class="keywordflow">return</span> pi::TRAFFICLIGHT::STATE_YELLOW;</div>
+<div class="line"><span class="lineno">  607</span>    <span class="keywordflow">case</span> carla_msgs::msg::CarlaTrafficLightStatus::GREEN:</div>
+<div class="line"><span class="lineno">  608</span>      <span class="keywordflow">return</span> pi::TRAFFICLIGHT::STATE_GREEN;</div>
+<div class="line"><span class="lineno">  609</span>    <span class="keywordflow">case</span> carla_msgs::msg::CarlaTrafficLightStatus::UNKNOWN:</div>
+<div class="line"><span class="lineno">  610</span>      <span class="keywordflow">return</span> pi::TRAFFICLIGHT::STATE_UNKNOWN;</div>
+<div class="line"><span class="lineno">  611</span>    <span class="keywordflow">default</span>:</div>
+<div class="line"><span class="lineno">  612</span>      <span class="keywordflow">return</span> pi::TRAFFICLIGHT::STATE_UNKNOWN;</div>
+<div class="line"><span class="lineno">  613</span>  }</div>
+<div class="line"><span class="lineno">  614</span>}</div>
 </div><!-- fragment -->
 </div>
 </div>
