@@ -58,11 +58,11 @@ flowchart LR
 | `~/traffic_lights` | `perception_msgs/msg/ObjectList` | Output topic for converted traffic lights |
 | `~/map_info` | `std_msgs/msg/String` | Output topic for map info |
 | `"~/" + actor_name + "/object_list"` | `perception_msgs/msg/ObjectList` | Objects of the actor's own object list `/carla/<actor_name>/object_list` if published, otherwise all objects of `/carla/objects`, without the actor itself and transformed into the actor frame, for each actor from `object_list_actors` |
-| `"~/" + actor_name + "/cpm"` | `etsi_its_cpm_ts_msgs/msg/CollectivePerceptionMessage` | `/carla/<actor_name>/object_list` converted to CPM for each actor from `cpm_actors` (requires simulation time to be current unix time) |
+| `"~/" + actor_name + "/cpm"` | `etsi_its_cpm_ts_msgs/msg/CollectivePerceptionMessage` | `/carla/<actor_name>/object_list` converted to CPM for each actor from `cpm_actors` (requires the simulation time to be Unix time) |
 | `"~/" + actor_name + "/ego_data"` | `perception_msgs/msg/EgoData` | Ego state for each actor from `ego_data_actors` |
 | `"~/" + topic_name` | `perception_msgs/msg/ObjectList` | Converted output for each custom object list topic |
-| `"~/" + cpm_topic_suffix` | `etsi_its_cpm_ts_msgs/msg/CollectivePerceptionMessage` | CPM for each topic discovered via `cpm_topic_pattern` (a trailing `object_list` is replaced by `cpm`, otherwise `/cpm` is appended; requires the source header stamp to be current unix time) |
-| `"~/" + actor_name + "/etsi_cam"` | `etsi_its_cam_msgs/msg/CAM` | State from `/carla/objects` converted to CAM for each actor from `cam_actors` and each vehicle selected via `cam_penetration_rate` (requires simulation time to be of valid unix time) |
+| `"~/" + cpm_topic_suffix` | `etsi_its_cpm_ts_msgs/msg/CollectivePerceptionMessage` | CPM for each topic discovered via `cpm_topic_pattern` (a trailing `object_list` is replaced by `cpm`, otherwise `/cpm` is appended; requires the source header stamp to be Unix time) |
+| `"~/" + actor_name + "/etsi_cam"` | `etsi_its_cam_msgs/msg/CAM` | State from `/carla/objects` converted to CAM for each actor from `cam_actors` and each vehicle selected via `cam_penetration_rate` (requires the simulation time to be Unix time) |
 
 #### Parameters
 
